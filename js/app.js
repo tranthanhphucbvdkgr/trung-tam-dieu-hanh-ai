@@ -104,13 +104,31 @@ async function startAuth() {
   Office.attach($("#authBg"), false); Office.start();
   const lic = await License.check();
   if (!lic.ok) return renderAuth("license", lic);
-  const users = await DB.all("users");
-  if (!users.length) await seedDefaultAdmin();
+  if (!(await DB.get("users", OWNER_USER))) await seedDefaultAdmin();
+  await enforceRoles();
+  // Người dùng có Key: tạo tài khoản thường (vai trò do chủ sở hữu chọn khi cấp Key)
+  if (!lic.owner && lic.p) {
+    const un = keyUsername(lic.p);
+    const ex = await DB.get("users", un);
+    if (!ex) return renderAuth("createacc", { p: lic.p, username: un });
+    const r = safeRole(lic.p.r, un);
+    if (ex.role !== r || ex.status !== "active") { ex.role = r; ex.status = "active"; await DB.put("users", ex); }
+  }
   renderAuth("login");
 }
 // Tài khoản Quản trị mặc định của tác giả. Mã nguồn chỉ chứa chuỗi băm PBKDF2, không chứa mật khẩu.
 // Lần đăng nhập đầu trên mỗi trình duyệt bắt buộc đổi mật khẩu; sau đó đổi bất kỳ lúc nào trong "Tài khoản của tôi".
 const DEFAULT_ADMIN = { username: "tranthanhphucbvdkgr", displayName: "Trần Thanh Phúc", pw: { salt: "+Vi1XUGMLU8gEq4XAgWkXg==", hash: "dpMT2i82U4Sh2Wa6vwvMIXrFDocwfBZZsqAeQ1YlQDo=", algo: "PBKDF2-SHA256-210000" } };
+// Chỉ DUY NHẤT tài khoản của tác giả được làm Quản trị. Mọi tài khoản khác bị hạ về vai trò thường.
+const OWNER_USER = DEFAULT_ADMIN.username;
+const safeRole = (role, username) => username === OWNER_USER ? "admin" : (["approver", "user", "viewer"].includes(role) ? role : "user");
+const keyUsername = p => (p.u && /^[a-z0-9._-]{3,40}$/.test(p.u) ? p.u : fold(p.n || "nguoidung").replace(/[^a-z0-9]+/g, ".").replace(/^\.|\.$/g, "").slice(0, 30) || "nguoidung");
+async function enforceRoles() {
+  for (const u of await DB.all("users")) {
+    const r = safeRole(u.role, u.username);
+    if (r !== u.role) { u.role = r; await DB.put("users", u); }
+  }
+}
 async function seedDefaultAdmin() {
   const u = DEFAULT_ADMIN.username;
   await DB.put("users", { id: u, username: u, displayName: DEFAULT_ADMIN.displayName, unit: "", role: "admin", status: "active", pw: { ...DEFAULT_ADMIN.pw }, mustChange: true, failCount: 0, lockUntil: 0, createdAt: Date.now(), isDefault: true });
@@ -137,6 +155,7 @@ async function renderLicense(box, lic) {
     <p class="small muted">${vi ? "Ứng dụng chỉ sử dụng được khi có <b>Key do tác giả Trần Thanh Phúc phê duyệt và cấp</b>. Key có thời hạn và chỉ dùng được trên trình duyệt này." : "This app requires a time-limited key approved and issued by the author, Tran Thanh Phuc. The key only works in this browser."}</p>
     <b>${vi ? "Bước 1 – Gửi yêu cầu cấp Key" : "Step 1 – Request a key"}</b>
     <label class="f">${t("displayName")} *</label><input class="inp" id="lr_name" value="${esc(saved.name || "")}">
+    <label class="f">${vi ? "Tên đăng nhập mong muốn *" : "Desired username *"} <span class="small muted">(a-z, 0-9, . _ -)</span></label><input class="inp" id="lr_user" value="${esc(saved.username || "")}" placeholder="vd: nguyenvana">
     <label class="f">${t("unit")}</label><input class="inp" id="lr_unit" value="${esc(saved.unit || "")}">
     <label class="f">${vi ? "Số điện thoại / Email liên hệ" : "Phone / email"}</label><input class="inp" id="lr_contact" value="${esc(saved.contact || "")}">
     <button class="btn mt" id="lr_go" style="width:100%">📨 ${vi ? "Tạo mã yêu cầu" : "Create request code"}</button>
@@ -148,8 +167,9 @@ async function renderLicense(box, lic) {
     <p class="small muted mt">${vi ? "Mã thiết bị" : "Device ID"}: <code>${dev}</code></p>
     <div class="small"><a href="#" id="lo_link">👑 ${vi ? "Tôi là chủ sở hữu – nạp tệp khóa ký" : "I am the owner – load signing key"}</a><input type="file" id="lo_file" accept=".json" hidden></div>`;
   $("#lr_go").onclick = async () => {
-    const info = { name: $("#lr_name").value.trim(), unit: $("#lr_unit").value.trim(), contact: $("#lr_contact").value.trim() };
+    const info = { name: $("#lr_name").value.trim(), username: $("#lr_user").value.trim().toLowerCase(), unit: $("#lr_unit").value.trim(), contact: $("#lr_contact").value.trim() };
     if (!info.name) return $("#lr_out").innerHTML = `<div class="msg err">${t("displayName")}?</div>`;
+    if (!/^[a-z0-9._-]{3,40}$/.test(info.username) || info.username === OWNER_USER) return $("#lr_out").innerHTML = `<div class="msg err">${vi ? "Tên đăng nhập không hợp lệ hoặc đã được dùng (3–40 ký tự a-z, 0-9, . _ -)." : "Invalid or reserved username."}</div>`;
     await DB.kset("licReqInfo", info);
     const code = await License.requestCode(info);
     $("#lr_out").innerHTML = `<textarea class="inp mt" id="lr_code" rows="3" readonly style="font-family:Consolas,monospace;font-size:.8em">${code}</textarea>
@@ -176,6 +196,27 @@ function renderAuth(view, extra = {}) {
   APP.authView = view;
   const box = $("#authBox");
   if (view === "license") return renderLicense(box, extra.err !== undefined || extra.none ? extra : License.info);
+  if (view === "createacc") {
+    const vi = LANG === "vi", p = extra.p;
+    box.innerHTML = authHead() + `<div class="msg ok">✅ ${vi ? "Key hợp lệ, hạn dùng đến" : "Key valid until"} <b>${new Date(p.exp).toLocaleDateString(vi ? "vi-VN" : "en-GB")}</b></div>
+      <h3>${vi ? "Tạo mật khẩu cho tài khoản của bạn" : "Set your password"}</h3>
+      <label class="f">${t("username")}</label><input class="inp" value="${esc(extra.username)}" disabled>
+      <label class="f">${t("displayName")}</label><input class="inp" value="${esc(p.n)}" disabled>
+      <label class="f">${t("role")}</label><input class="inp" value="${esc(t("r_" + safeRole(p.r, extra.username)))}" disabled>
+      <label class="f">${t("password")}</label>${pwField("ca_pw")}<label class="f">${t("confirmPw")}</label>${pwField("ca_pw2")}
+      <p class="small muted">${t("pwRule")}</p><button class="btn primary" style="width:100%" id="ca_go">${vi ? "Tạo tài khoản" : "Create account"}</button><div id="ca_msg"></div>`;
+    $("#ca_go").onclick = async () => {
+      const msg = m => $("#ca_msg").innerHTML = `<div class="msg err">${esc(m)}</div>`;
+      const pw = $("#ca_pw").value;
+      if (!Sec.strong(pw)) return msg(t("pwWeak"));
+      if (pw !== $("#ca_pw2").value) return msg(t("pwMismatch"));
+      await DB.put("users", { id: extra.username, username: extra.username, displayName: p.n, unit: p.o || "", role: safeRole(p.r, extra.username), status: "active", pw: await Sec.hash(pw), mustChange: false, failCount: 0, lockUntil: 0, createdAt: Date.now(), licenseKeyId: p.k });
+      await DB.put("audit", { id: uid("a"), ts: Date.now(), user: extra.username, action: "license_account", detail: "Tạo tài khoản theo Key " + p.k });
+      localStorage.setItem("ttdh.lastUser", extra.username);
+      renderAuth("login");
+    };
+    return;
+  }
   if (view === "setup") {
     box.innerHTML = authHead() + `<h3>${t("setupTitle")}</h3><p class="muted small">${t("setupDesc")}</p>
       <label class="f">${t("username")}</label><input class="inp" id="su_user" value="tranthanhphucbvdkgr">
@@ -207,12 +248,12 @@ function renderAuth(view, extra = {}) {
       <label class="f">${t("password")}</label>${pwField("li_pw")}
       <button class="btn primary mt" style="width:100%" id="li_go">${t("login")}</button>
       <div id="li_msg"></div>
-      <div class="row mt small" style="justify-content:space-between"><a href="#" id="li_reg">${t("requestAccount")}</a><a href="#" id="li_forgot">${t("forgot")}</a></div>`;
+      <div class="row mt small" style="justify-content:flex-end"><a href="#" id="li_forgot">${t("forgot")}</a></div>
+      <p class="small muted">${LANG === "vi" ? "Tài khoản người dùng được tạo theo Key do Quản trị cấp. Chỉ tài khoản của tác giả có quyền Quản trị." : "User accounts come from keys issued by the administrator. Only the author's account is an administrator."}</p>`;
     $("#li_pw").setAttribute("autocomplete", "current-password");
     const go = () => doLogin($("#li_user").value.trim(), $("#li_pw").value);
     $("#li_go").onclick = go;
     $("#li_pw").onkeydown = e => { if (e.key === "Enter") go(); };
-    $("#li_reg").onclick = e => { e.preventDefault(); renderAuth("register"); };
     $("#li_forgot").onclick = e => { e.preventDefault(); renderAuth("forgot"); };
     setTimeout(() => ($("#li_user").value ? $("#li_pw") : $("#li_user")).focus(), 50);
   } else if (view === "register") {
@@ -288,6 +329,7 @@ async function doLogin(username, pw) {
   }
   if (u.status === "pending") return msg(t("pending"));
   if (u.status === "disabled") return msg(t("disabled"));
+  u.role = safeRole(u.role, u.username);
   u.failCount = 0; u.lockUntil = 0; u.lastLogin = Date.now(); await DB.put("users", u);
   localStorage.setItem("ttdh.lastUser", u.username);
   APP.user = u; await audit("login", "");
@@ -1096,6 +1138,8 @@ async function setIssue(b) {
       <div id="is_info" class="small mt"></div>
       <div class="row"><div class="grow"><label class="f">${vi ? "Thời hạn" : "Duration"}</label><select class="inp" id="is_days">${[[7, "7 ngày"], [30, "1 tháng"], [90, "3 tháng"], [180, "6 tháng"], [365, "1 năm"], [730, "2 năm"]].map(([d, l]) => `<option value="${d}" ${d === 30 ? "selected" : ""}>${vi ? l : d + " days"}</option>`).join("")}<option value="custom">${vi ? "Đến ngày…" : "Until date…"}</option></select></div>
       <div class="grow hidden" id="is_dwrap"><label class="f">${vi ? "Hết hạn ngày" : "Expires on"}</label><input class="inp" type="date" id="is_date"></div></div>
+      <label class="f">${vi ? "Vai trò cấp cho người dùng" : "Role"}</label><select class="inp" id="is_role">${["user", "approver", "viewer"].map(r => `<option value="${r}">${t("r_" + r)}</option>`).join("")}</select>
+      <p class="small muted">${vi ? "Không thể cấp quyền Quản trị — chỉ tài khoản tác giả là Quản trị." : "Admin role cannot be issued."}</p>
       <label class="f">${vi ? "Ghi chú" : "Note"}</label><input class="inp" id="is_note">
       <button class="btn gold mt" id="is_go" style="width:100%">✔ ${vi ? "Phê duyệt & tạo Key" : "Approve & create key"}</button>
       <div id="is_out"></div></div>
@@ -1110,17 +1154,18 @@ async function setIssue(b) {
   </div>
   <div class="card mt"><div class="row"><h3 style="margin:0">🗂 ${vi ? "Key đã cấp" : "Issued keys"} (${log.length})</h3><span class="grow"></span><button class="btn sm" id="is_rev">⬇ revoked.json</button></div>
   <table class="tbl mt"><tr><th>${vi ? "Người dùng" : "User"}</th><th>${vi ? "Thiết bị" : "Device"}</th><th>${vi ? "Cấp ngày" : "Issued"}</th><th>${vi ? "Hết hạn" : "Expires"}</th><th>${t("status")}</th><th></th></tr>
-  ${log.map((x, i) => `<tr><td><b>${esc(x.n)}</b><div class="small muted">${esc(x.o)} ${x.c ? "· " + esc(x.c) : ""} ${x.note ? "· " + esc(x.note) : ""}</div></td><td class="small"><code>${esc(x.d)}</code><br><code>${esc(x.k)}</code></td><td class="small">${fmtTime(x.iat)}</td><td class="small">${new Date(x.exp).toLocaleDateString(vi ? "vi-VN" : "en-GB")}</td>
+  ${log.map((x, i) => `<tr><td><b>${esc(x.n)}</b> <code class="small">${esc(x.u || "")}</code> <span class="badge b-new">${t("r_" + (x.r || "user"))}</span><div class="small muted">${esc(x.o)} ${x.c ? "· " + esc(x.c) : ""} ${x.note ? "· " + esc(x.note) : ""}</div></td><td class="small"><code>${esc(x.d)}</code><br><code>${esc(x.k)}</code></td><td class="small">${fmtTime(x.iat)}</td><td class="small">${new Date(x.exp).toLocaleDateString(vi ? "vi-VN" : "en-GB")}</td>
     <td>${x.revoked ? `<span class="badge b-err">${vi ? "Đã thu hồi" : "Revoked"}</span>` : x.exp < now ? `<span class="badge b-pause">${vi ? "Hết hạn" : "Expired"}</span>` : `<span class="badge b-ok">${vi ? "Còn " + Math.ceil((x.exp - now) / 86400000) + " ngày" : "Active"}</span>`}</td>
     <td><button class="btn sm ${x.revoked ? "" : "danger"}" data-rv="${i}">${x.revoked ? (vi ? "Bỏ thu hồi" : "Unrevoke") : (vi ? "Thu hồi" : "Revoke")}</button></td></tr>`).join("") || `<tr><td class="muted">—</td></tr>`}</table></div>`;
-  const parse = () => { const p = License.parseRequest($("#is_req").value); $("#is_info").innerHTML = p ? `✅ <b>${esc(p.n)}</b> · ${esc(p.o)} · ${esc(p.c)}<br>${vi ? "Thiết bị" : "Device"}: <code>${esc(p.d)}</code> · ${vi ? "gửi lúc" : "sent"} ${fmtTime(p.ts)}` : ($("#is_req").value.trim() ? `<span style="color:var(--red)">${vi ? "Mã yêu cầu không hợp lệ." : "Invalid request code."}</span>` : ""); return p; };
+  const parse = () => { const p = License.parseRequest($("#is_req").value); $("#is_info").innerHTML = p ? `✅ <b>${esc(p.n)}</b> (${vi ? "tên đăng nhập" : "username"}: <code>${esc(keyUsername(p))}</code>) · ${esc(p.o)} · ${esc(p.c)}<br>${vi ? "Thiết bị" : "Device"}: <code>${esc(p.d)}</code> · ${vi ? "gửi lúc" : "sent"} ${fmtTime(p.ts)}` : ($("#is_req").value.trim() ? `<span style="color:var(--red)">${vi ? "Mã yêu cầu không hợp lệ." : "Invalid request code."}</span>` : ""); return p; };
   $("#is_req").oninput = parse;
   $("#is_days").onchange = e => $("#is_dwrap").classList.toggle("hidden", e.target.value !== "custom");
   $("#is_go").onclick = async () => {
     const p = parse(); if (!p) return;
     let days = $("#is_days").value;
     if (days === "custom") { const d = $("#is_date").value; if (!d) return; days = (new Date(d + "T23:59:59").getTime() - Date.now()) / 86400000; if (days <= 0) return toast(vi ? "Ngày hết hạn phải sau hôm nay." : "Date must be in the future.", "err"); }
-    const { key, p: kp } = await License.issue({ name: p.n, unit: p.o, contact: p.c, device: p.d, days: +days, note: $("#is_note").value });
+    if (keyUsername(p) === OWNER_USER) return toast(vi ? "Không cấp Key cho tên đăng nhập của Quản trị." : "Reserved username.", "err");
+    const { key, p: kp } = await License.issue({ name: p.n, username: keyUsername(p), unit: p.o, contact: p.c, device: p.d, days: +days, role: $("#is_role").value, note: $("#is_note").value });
     await audit("license_issue", `${kp.k} → ${p.n} (${p.d}) đến ${new Date(kp.exp).toISOString().slice(0, 10)}`);
     $("#is_out").innerHTML = `<div class="msg ok">${vi ? "Đã cấp Key cho" : "Key issued to"} <b>${esc(p.n)}</b>, ${vi ? "hạn đến" : "valid until"} <b>${new Date(kp.exp).toLocaleDateString(vi ? "vi-VN" : "en-GB")}</b></div><textarea class="inp mt" rows="4" readonly id="is_key" style="font-family:Consolas,monospace;font-size:.8em">${key}</textarea><button class="btn sm gold mt" id="is_copy">📋 ${vi ? "Sao chép Key" : "Copy key"}</button>`;
     $("#is_copy").onclick = () => navigator.clipboard.writeText(key).then(() => toast(vi ? "Đã sao chép Key." : "Copied.", "ok"));
@@ -1195,19 +1240,19 @@ async function setUsers(b) {
   b.innerHTML = `<div class="row"><button class="btn primary" id="uAdd">＋ ${t("addUser")}</button></div>
     <div class="card mt"><table class="tbl"><tr><th>${t("username")}</th><th>${t("displayName")}</th><th>${t("role")}</th><th>${t("status")}</th><th></th></tr>
     ${us.map(u => `<tr><td><b>${esc(u.username)}</b><div class="small muted">${esc(u.unit || "")}</div></td><td>${esc(u.displayName)}</td>
-      <td><select class="inp" data-role="${esc(u.id)}" ${u.id === APP.user.username ? "disabled" : ""}>${["admin", "approver", "user", "viewer"].map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${t("r_" + r)}</option>`).join("")}</select></td>
+      <td><select class="inp" data-role="${esc(u.id)}" ${u.id === APP.user.username || u.id === OWNER_USER ? "disabled" : ""}>${(u.id === OWNER_USER ? ["admin"] : ["approver", "user", "viewer"]).map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${t("r_" + r)}</option>`).join("")}</select></td>
       <td>${u.status === "pending" ? `<span class="badge b-wait">${t("s_pending")}</span>` : u.status === "disabled" ? `<span class="badge b-err">${t("s_disabled")}</span>` : `<span class="badge b-ok">${t("s_active")}</span>`}${u.lockUntil > Date.now() ? ' <span class="badge b-err">🔒</span>' : ""}</td>
       <td class="row">${u.id === APP.user.username ? "" : `${u.status === "pending" ? `<button class="btn sm gold" data-ap="${esc(u.id)}">${t("approveUser")}</button>` : ""}
         <button class="btn sm" data-lk="${esc(u.id)}">${u.status === "disabled" ? t("unlock") : t("lock")}</button><button class="btn sm" data-rp="${esc(u.id)}">${t("resetUserPw")}</button><button class="btn sm danger" data-dl="${esc(u.id)}">🗑</button>`}</td></tr>`).join("")}</table></div>`;
   const upd = async (id, fn, act) => { const u = await DB.get("users", id); fn(u); await DB.put("users", u); await audit(act, id); setUsers(b); };
-  $$("[data-role]", b).forEach(s => s.onchange = () => upd(s.dataset.role, u => u.role = s.value, "user_role:" + s.value));
+  $$("[data-role]", b).forEach(s => s.onchange = () => upd(s.dataset.role, u => u.role = safeRole(s.value, u.username), "user_role:" + s.value));
   $$("[data-ap]", b).forEach(x => x.onclick = () => upd(x.dataset.ap, u => u.status = "active", "user_approve"));
   $$("[data-lk]", b).forEach(x => x.onclick = () => upd(x.dataset.lk, u => { u.status = u.status === "disabled" ? "active" : "disabled"; u.lockUntil = 0; u.failCount = 0; }, "user_lock_toggle"));
   $$("[data-dl]", b).forEach(x => x.onclick = async () => { if (await confirmDlg(t("confirmDel"))) { await DB.del("users", x.dataset.dl); await audit("user_delete", x.dataset.dl); setUsers(b); } });
   $$("[data-rp]", b).forEach(x => x.onclick = () => tempPwDialog(x.dataset.rp, () => setUsers(b)));
   $("#uAdd").onclick = () => {
     const m = modal(`<h3>${t("addUser")}</h3><label class="f">${t("username")}</label><input class="inp" id="nu_u"><label class="f">${t("displayName")}</label><input class="inp" id="nu_n"><label class="f">${t("unit")}</label><input class="inp" id="nu_unit" value="${esc(APP.user.unit || "")}">
-      <label class="f">${t("role")}</label><select class="inp" id="nu_r">${["user", "approver", "viewer", "admin"].map(r => `<option value="${r}">${t("r_" + r)}</option>`).join("")}</select>
+      <label class="f">${t("role")}</label><select class="inp" id="nu_r">${["user", "approver", "viewer"].map(r => `<option value="${r}">${t("r_" + r)}</option>`).join("")}</select>
       <label class="f">${t("tempPw")}</label><input class="inp" id="nu_p" value="${genTempPw()}"><p class="small muted">${t("pwRule")}</p><div id="nu_m"></div>
       <div class="actions"><button class="btn" data-close>${t("cancel")}</button><button class="btn primary" id="nu_go">${t("create")}</button></div>`);
     $("#nu_go", m.el).onclick = async () => {
@@ -1216,7 +1261,8 @@ async function setUsers(b) {
       if (!/^[a-z0-9._-]{3,40}$/.test(u)) return err(t("username"));
       if (await DB.get("users", u)) return err(t("userExists"));
       if (!Sec.strong(p)) return err(t("pwWeak"));
-      await DB.put("users", { id: u, username: u, displayName: $("#nu_n", m.el).value.trim() || u, unit: $("#nu_unit", m.el).value.trim(), role: $("#nu_r", m.el).value, status: "active", pw: await Sec.hash(p), mustChange: true, failCount: 0, lockUntil: 0, createdAt: Date.now() });
+      if (u === OWNER_USER) return err(t("userExists"));
+      await DB.put("users", { id: u, username: u, displayName: $("#nu_n", m.el).value.trim() || u, unit: $("#nu_unit", m.el).value.trim(), role: safeRole($("#nu_r", m.el).value, u), status: "active", pw: await Sec.hash(p), mustChange: true, failCount: 0, lockUntil: 0, createdAt: Date.now() });
       await audit("user_create", u); m.close(); setUsers(b);
       modal(`<h3>✔ ${esc(u)}</h3><p>${t("tempPw")}:</p><div class="code-box">${esc(p)}</div><p class="small muted">${t("mustChange")}</p><div class="actions"><button class="btn primary" data-close>OK</button></div>`);
     };
@@ -1295,6 +1341,7 @@ async function restoreSnap(snap) {
   if (snap.format !== "ttdh-backup") throw new Error("format");
   for (const s of ["users", "projects", "docs", "tasks", "audit"]) { await DB.clear(s); for (const o of snap.data[s] || []) await DB.put(s, o); }
   for (const [k, v] of Object.entries(snap.data.kv || {})) if (v !== undefined && v !== null) await DB.kset(k, v);
+  await enforceRoles();
   await audit("restore", new Date(snap.ts).toISOString());
   toast(t("restored"), "ok"); setTimeout(() => location.reload(), 1500);
 }

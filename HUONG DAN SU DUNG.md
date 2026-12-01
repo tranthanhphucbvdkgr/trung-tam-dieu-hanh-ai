@@ -13,14 +13,17 @@ Văn phòng AI Agent: Giám đốc AI tiếp nhận yêu cầu, phân công cho 
 - Địa chỉ web: **https://tranthanhphucbvdkgr.github.io/trung-tam-dieu-hanh-ai/**
 - Ứng dụng chỉ dùng được khi có **Key do tác giả phê duyệt**. Key có thời hạn và chỉ dùng được trên trình duyệt đã xin Key.
 
+**Quyền Quản trị:** chỉ duy nhất tài khoản `tranthanhphucbvdkgr` là Quản trị. Không ai tạo thêm được tài khoản Quản trị, không nâng quyền được, Key cũng không cấp được quyền này. Không còn chức năng tự đăng ký tài khoản.
+
 **Người dùng xin Key:**
-1. Mở trang web, điền họ tên, đơn vị, số điện thoại/email, rồi bấm **Tạo mã yêu cầu**.
+1. Mở trang web, điền họ tên, **tên đăng nhập mong muốn**, đơn vị, số điện thoại/email, rồi bấm **Tạo mã yêu cầu**.
 2. Bấm **Sao chép mã** và gửi mã `YC-…` cho Quản trị qua Zalo/Email.
 3. Nhận Key `TTDH-…`, dán vào ô **Bước 2**, rồi bấm **Kích hoạt**.
+4. Tự đặt mật khẩu cho tài khoản của mình, rồi đăng nhập. Vai trò (Người dùng / Người phê duyệt / Người xem) do Quản trị chọn khi cấp Key.
 
 **Chủ sở hữu cấp Key:**
 1. Lần đầu trên một trình duyệt: ở màn hình kích hoạt, bấm **Tôi là chủ sở hữu – nạp tệp khóa ký** và chọn tệp `khoa-ky-cap-key.json` (trong thư mục *KHOA BI MAT - KHONG CHIA SE*).
-2. Vào **Cài đặt → 👑 Cấp Key**, dán mã yêu cầu, chọn thời hạn, rồi bấm **Phê duyệt & tạo Key**. Sao chép Key và gửi lại cho người dùng.
+2. Vào **Cài đặt → 👑 Cấp Key**, dán mã yêu cầu, chọn thời hạn và vai trò, rồi bấm **Phê duyệt & tạo Key**. Sao chép Key và gửi lại cho người dùng.
 3. Gia hạn: người dùng gửi mã yêu cầu mới, anh/chị cấp Key mới.
 4. Thu hồi trước hạn: bấm **Thu hồi**, tải `revoked.json`, rồi tải tệp này lên kho GitHub thay tệp cũ (Add file → Upload files).
 

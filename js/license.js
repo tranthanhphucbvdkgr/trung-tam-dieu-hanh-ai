@@ -22,7 +22,7 @@ const License = {
   },
   // Mã yêu cầu người dùng gửi cho chủ sở hữu
   async requestCode(info) {
-    const p = { t: "req", n: info.name, o: info.unit || "", c: info.contact || "", d: await this.deviceId(), ts: Date.now() };
+    const p = { t: "req", n: info.name, u: info.username || "", o: info.unit || "", c: info.contact || "", d: await this.deviceId(), ts: Date.now() };
     return "YC-" + b64u.encStr(JSON.stringify(p));
   },
   parseRequest(code) {
@@ -98,10 +98,12 @@ const License = {
     return true;
   },
   async removeOwner() { await DB.kset("ownerSigningKey", null); this.ownerKey = null; },
-  async issue({ name, unit, contact, device, days, role, note }) {
+  async issue({ name, username, unit, contact, device, days, role, note }) {
     if (!this.ownerKey) throw new Error("no owner key");
     const now = Date.now();
-    const p = { v: 1, k: "K" + b64u.enc(crypto.getRandomValues(new Uint8Array(6))).toUpperCase(), n: name, o: unit || "", d: device, r: role || "user", iat: now, exp: now + days * 86400000 };
+    // Key chỉ cấp các vai trò thường — không bao giờ cấp quyền Quản trị
+    const r = ["approver", "user", "viewer"].includes(role) ? role : "user";
+    const p = { v: 1, k: "K" + b64u.enc(crypto.getRandomValues(new Uint8Array(6))).toUpperCase(), n: name, u: username, o: unit || "", d: device, r, iat: now, exp: now + days * 86400000 };
     const body = b64u.encStr(JSON.stringify(p));
     const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, this.ownerKey, new TextEncoder().encode(body));
     const key = "TTDH-" + body + "." + b64u.enc(sig);
