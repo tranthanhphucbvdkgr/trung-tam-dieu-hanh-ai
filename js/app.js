@@ -1207,7 +1207,7 @@ async function setAI(b) {
   $("#ai_to").onclick = async () => {
     await collect(); $("#ai_tor").textContent = "…";
     const r = await AI.checkOllama();
-    if (!r.ok) { $("#ai_tor").innerHTML = `<span style="color:var(--red)">✖ ${t("connFail")} — ${LANG === "vi" ? "Hãy chạy Ollama. Nếu vẫn lỗi, đặt biến môi trường OLLAMA_ORIGINS=* rồi khởi động lại Ollama." : "Start Ollama; if needed set OLLAMA_ORIGINS=*."}</span>`; return; }
+    if (!r.ok) { $("#ai_tor").innerHTML = `<span style="color:var(--red)">✖ ${t("connFail")} — ${LANG === "vi" ? "Hãy chạy Ollama. Nếu dùng bản web, đặt biến môi trường OLLAMA_ORIGINS=" + location.origin + " rồi khởi động lại Ollama (xem Hướng dẫn mục 4)." : "Start Ollama; for the web version set OLLAMA_ORIGINS=" + location.origin + " and restart Ollama."}</span>`; return; }
     try { const x = await AI.ollama("Trả lời ngắn.", "Chào bạn, trả lời: OK", 20); $("#ai_tor").innerHTML = `<span style="color:var(--green)">✔ ${esc(x.text.slice(0, 40))}</span>`; } catch (e) { $("#ai_tor").innerHTML = `<span style="color:var(--red)">✖ ${esc(e.message)}</span>`; }
     updateStatus();
   };

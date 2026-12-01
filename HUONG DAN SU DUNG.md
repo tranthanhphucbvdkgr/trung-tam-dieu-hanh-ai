@@ -49,7 +49,11 @@ Văn phòng AI Agent: Giám đốc AI tiếp nhận yêu cầu, phân công cho 
 | **Tự động** (mặc định) | Có mạng và nội dung không nhạy cảm thì dùng Claude. Mất mạng hoặc có thông tin định danh người bệnh thì dùng AI cục bộ. |
 | **Mô phỏng** | Chưa có AI: văn phòng vẫn chạy đủ quy trình với nội dung khung mẫu để chạy thử. |
 
-Nếu Ollama báo không kết nối được, đặt biến môi trường `OLLAMA_ORIGINS=*` rồi khởi động lại Ollama.
+**Dùng AI cục bộ trên bản web:** mỗi máy cần cho phép trang web gọi Ollama. Mở PowerShell, chạy lệnh dưới đây, rồi thoát Ollama (biểu tượng ở khay hệ thống → Quit) và mở lại:
+```powershell
+[Environment]::SetEnvironmentVariable("OLLAMA_ORIGINS","https://tranthanhphucbvdkgr.github.io","User")
+```
+Bản chạy bằng `MO UNG DUNG.bat` không cần bước này.
 
 ## 5. Bảo mật
 - Mật khẩu chỉ lưu dạng băm (PBKDF2-SHA256, 210.000 vòng).
