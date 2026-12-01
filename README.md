@@ -5,6 +5,11 @@
 
 Văn phòng AI Agent dạng isometric với nhân vật Chibi. Giám đốc AI tiếp nhận yêu cầu, phân công cho các phòng ban (Hành chính, Chuyên môn Y tế, Phân tích, Đào tạo, Truyền thông). Phòng Kiểm soát rà soát, con người phê duyệt, rồi ứng dụng xuất Word, Excel, PowerPoint hoặc PDF.
 
+## Dùng trên web
+**https://tranthanhphucbvdkgr.github.io/trung-tam-dieu-hanh-ai/**
+
+Cần có **Key sử dụng do tác giả phê duyệt** (có thời hạn). Mở trang, tạo mã yêu cầu, gửi cho tác giả, rồi nhập Key được cấp. Xem mục *1b* trong [HUONG DAN SU DUNG.md](HUONG%20DAN%20SU%20DUNG.md).
+
 ## Chạy ứng dụng (không cần cài đặt)
 1. Tải mã về: nút **Code → Download ZIP**, rồi giải nén.
 2. Bấm đúp **`MO UNG DUNG.bat`**.

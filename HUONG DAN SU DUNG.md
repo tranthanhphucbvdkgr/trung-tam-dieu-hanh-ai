@@ -9,6 +9,23 @@ Văn phòng AI Agent: Giám đốc AI tiếp nhận yêu cầu, phân công cho 
 - Toàn bộ dữ liệu (tài khoản, dự án, nhiệm vụ) lưu trong thư mục **`data`** bên cạnh. Chép cả thư mục `TrungTamDieuHanh` sang USB hoặc máy khác là dùng tiếp được.
 - Ứng dụng chạy tại địa chỉ nội bộ `http://localhost:8765` và chỉ máy này truy cập được.
 
+## 1b. Bản web và Key sử dụng
+- Địa chỉ web: **https://tranthanhphucbvdkgr.github.io/trung-tam-dieu-hanh-ai/**
+- Ứng dụng chỉ dùng được khi có **Key do tác giả phê duyệt**. Key có thời hạn và chỉ dùng được trên trình duyệt đã xin Key.
+
+**Người dùng xin Key:**
+1. Mở trang web, điền họ tên, đơn vị, số điện thoại/email, rồi bấm **Tạo mã yêu cầu**.
+2. Bấm **Sao chép mã** và gửi mã `YC-…` cho Quản trị qua Zalo/Email.
+3. Nhận Key `TTDH-…`, dán vào ô **Bước 2**, rồi bấm **Kích hoạt**.
+
+**Chủ sở hữu cấp Key:**
+1. Lần đầu trên một trình duyệt: ở màn hình kích hoạt, bấm **Tôi là chủ sở hữu – nạp tệp khóa ký** và chọn tệp `khoa-ky-cap-key.json` (trong thư mục *KHOA BI MAT - KHONG CHIA SE*).
+2. Vào **Cài đặt → 👑 Cấp Key**, dán mã yêu cầu, chọn thời hạn, rồi bấm **Phê duyệt & tạo Key**. Sao chép Key và gửi lại cho người dùng.
+3. Gia hạn: người dùng gửi mã yêu cầu mới, anh/chị cấp Key mới.
+4. Thu hồi trước hạn: bấm **Thu hồi**, tải `revoked.json`, rồi tải tệp này lên kho GitHub thay tệp cũ (Add file → Upload files).
+
+⚠ **Tuyệt đối không chia sẻ hay tải lên GitHub tệp `khoa-ky-cap-key.json`.** Ai có tệp này đều cấp được Key. Nên sao lưu tệp vào USB riêng.
+
 ## 2. Lần đầu sử dụng
 1. Xem video giới thiệu (có nút **Bỏ qua**).
 2. **Thiết lập lần đầu:** tên đăng nhập mặc định `tranthanhphucbvdkgr`. Bạn tự đặt mật khẩu (≥ 8 ký tự, có chữ hoa, chữ thường, chữ số, ký tự đặc biệt).

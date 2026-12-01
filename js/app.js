@@ -100,10 +100,65 @@ function showIntro() {
 
 // ================= ĐĂNG NHẬP & THIẾT LẬP =================
 async function startAuth() {
-  const users = await DB.all("users");
   $("#authScreen").classList.remove("hidden");
   Office.attach($("#authBg"), false); Office.start();
+  const lic = await License.check();
+  if (!lic.ok) return renderAuth("license", lic);
+  const users = await DB.all("users");
   renderAuth(users.length ? "login" : "setup");
+}
+// Kiểm tra Key định kỳ khi đang dùng
+setInterval(async () => {
+  if (!APP.user) return;
+  const lic = await License.check();
+  if (!lic.ok) { await logout(lic.err || ""); }
+}, 5 * 60000);
+function licPill() {
+  const i = License.info; if (!i || !i.ok) return "";
+  if (i.owner) return `<span class="status-pill" title="${LANG === "vi" ? "Chủ sở hữu" : "Owner"}" onclick="go('settings','issue')">👑 ${LANG === "vi" ? "Chủ sở hữu" : "Owner"}</span>`;
+  const d = License.daysLeft();
+  return `<span class="status-pill" style="${d <= 7 ? "border-color:#ffb84d;color:#ffd38a" : ""}" title="Key ${esc(i.p.k)}" onclick="go('settings','account')">🔑 ${LANG === "vi" ? "Key còn " + d + " ngày" : d + " days left"}</span>`;
+}
+async function renderLicense(box, lic) {
+  const vi = LANG === "vi";
+  const dev = await License.deviceId();
+  const saved = (await DB.kget("licReqInfo")) || {};
+  box.innerHTML = authHead() + `<h3>🔐 ${vi ? "Kích hoạt quyền sử dụng" : "Activate access"}</h3>
+    ${lic && lic.err ? `<div class="msg err">${esc(lic.err)}${lic.expired ? "<br>" + (vi ? "Hãy gửi lại mã yêu cầu để được gia hạn. Dữ liệu của bạn vẫn được giữ nguyên." : "Send a new request to renew. Your data is kept.") : ""}</div>` : ""}
+    <p class="small muted">${vi ? "Ứng dụng chỉ sử dụng được khi có <b>Key do tác giả Trần Thanh Phúc phê duyệt và cấp</b>. Key có thời hạn và chỉ dùng được trên trình duyệt này." : "This app requires a time-limited key approved and issued by the author, Tran Thanh Phuc. The key only works in this browser."}</p>
+    <b>${vi ? "Bước 1 – Gửi yêu cầu cấp Key" : "Step 1 – Request a key"}</b>
+    <label class="f">${t("displayName")} *</label><input class="inp" id="lr_name" value="${esc(saved.name || "")}">
+    <label class="f">${t("unit")}</label><input class="inp" id="lr_unit" value="${esc(saved.unit || "")}">
+    <label class="f">${vi ? "Số điện thoại / Email liên hệ" : "Phone / email"}</label><input class="inp" id="lr_contact" value="${esc(saved.contact || "")}">
+    <button class="btn mt" id="lr_go" style="width:100%">📨 ${vi ? "Tạo mã yêu cầu" : "Create request code"}</button>
+    <div id="lr_out"></div>
+    <div class="mt"><b>${vi ? "Bước 2 – Nhập Key được cấp" : "Step 2 – Enter your key"}</b></div>
+    <textarea class="inp mt" id="lk_key" rows="3" placeholder="TTDH-…" style="font-family:Consolas,monospace;font-size:.85em"></textarea>
+    <button class="btn primary mt" id="lk_go" style="width:100%">🔓 ${vi ? "Kích hoạt" : "Activate"}</button>
+    <div id="lk_msg"></div>
+    <p class="small muted mt">${vi ? "Mã thiết bị" : "Device ID"}: <code>${dev}</code></p>
+    <div class="small"><a href="#" id="lo_link">👑 ${vi ? "Tôi là chủ sở hữu – nạp tệp khóa ký" : "I am the owner – load signing key"}</a><input type="file" id="lo_file" accept=".json" hidden></div>`;
+  $("#lr_go").onclick = async () => {
+    const info = { name: $("#lr_name").value.trim(), unit: $("#lr_unit").value.trim(), contact: $("#lr_contact").value.trim() };
+    if (!info.name) return $("#lr_out").innerHTML = `<div class="msg err">${t("displayName")}?</div>`;
+    await DB.kset("licReqInfo", info);
+    const code = await License.requestCode(info);
+    $("#lr_out").innerHTML = `<textarea class="inp mt" id="lr_code" rows="3" readonly style="font-family:Consolas,monospace;font-size:.8em">${code}</textarea>
+      <div class="row mt"><button class="btn sm gold" id="lr_copy">📋 ${vi ? "Sao chép mã" : "Copy"}</button><span class="small muted">${vi ? "Gửi mã này cho Quản trị (Trần Thanh Phúc) qua Zalo / Email để được duyệt." : "Send this code to the administrator."}</span></div>`;
+    $("#lr_copy").onclick = () => { navigator.clipboard.writeText(code).then(() => toast(vi ? "Đã sao chép." : "Copied.", "ok")).catch(() => { $("#lr_code").select(); }); };
+  };
+  $("#lk_go").onclick = async () => {
+    const r = await License.activate($("#lk_key").value);
+    if (!r.ok) return $("#lk_msg").innerHTML = `<div class="msg err">${esc(r.err)}</div>`;
+    toast((vi ? "Đã kích hoạt. Hạn dùng đến " : "Activated until ") + new Date(r.p.exp).toLocaleDateString(vi ? "vi-VN" : "en-GB"), "ok", 7000);
+    await DB.put("audit", { id: uid("a"), ts: Date.now(), user: "-", action: "license_activate", detail: r.p.k + " → " + new Date(r.p.exp).toISOString() });
+    startAuth();
+  };
+  $("#lo_link").onclick = e => { e.preventDefault(); $("#lo_file").click(); };
+  $("#lo_file").onchange = async e => {
+    try { await License.importOwnerFile(e.target.files[0]); toast(vi ? "Đã nạp khóa ký. Chế độ Chủ sở hữu." : "Owner key loaded.", "ok"); startAuth(); }
+    catch (er) { $("#lk_msg").innerHTML = `<div class="msg err">${esc(er.message)}</div>`; }
+  };
 }
 function authHead() {
   return `<div class="auth-lang">${langSwitch()}</div><div class="auth-head"><img src="assets/logo-512.png" alt="logo"><div class="app-title">${t("appName")}</div><div class="author">${t("author")}</div></div>`;
@@ -111,6 +166,7 @@ function authHead() {
 function renderAuth(view, extra = {}) {
   APP.authView = view;
   const box = $("#authBox");
+  if (view === "license") return renderLicense(box, extra.err !== undefined || extra.none ? extra : License.info);
   if (view === "setup") {
     box.innerHTML = authHead() + `<h3>${t("setupTitle")}</h3><p class="muted small">${t("setupDesc")}</p>
       <label class="f">${t("username")}</label><input class="inp" id="su_user" value="tranthanhphucbvdkgr">
@@ -229,6 +285,8 @@ async function enterApp(u) {
   if (u.role === "admin") { const pend = (await DB.all("users")).filter(x => x.status === "pending"); if (pend.length) notify((LANG === "vi" ? "Có " : "") + pend.length + (LANG === "vi" ? " yêu cầu cấp tài khoản chờ duyệt." : " account request(s) pending."), "warn"); }
   autoBackup();
   go("office");
+  const dl = License.daysLeft();
+  if (dl <= 7) notify((LANG === "vi" ? `Key sử dụng còn ${dl} ngày. Hãy gửi yêu cầu gia hạn cho Quản trị.` : `Your key expires in ${dl} day(s).`), "warn");
 }
 async function logout(reason) {
   if (APP.user) await audit("logout", reason || "");
@@ -251,6 +309,7 @@ function renderShell() {
     <img class="logo" src="assets/logo-128.png" alt="logo" title="${esc(t("author"))}" onclick="go('settings','about')">
     <div class="brand"><div class="name">${t("appName")}</div><div class="sub">${t("author")}</div></div>
     <div class="tools">
+      ${licPill()}
       <span class="status-pill" id="statusPill" onclick="go('settings','ai')"><span class="dot" id="statusDot"></span><span id="statusTxt"></span></span>
       ${langSwitch()}
       <span class="bell"><button class="btn icon" id="bellBtn" title="${t("notifications")}">🔔</button><span class="cnt hidden" id="bellCnt"></span></span>
@@ -1001,12 +1060,58 @@ function pgOrg(el) {
 
 // ================= CÀI ĐẶT =================
 async function pgSettings(el) {
-  const tabs = [["ai", t("tabAI"), "admin"], ["staff", t("tabStaff"), "viewer"], ["users", t("tabUsers"), "admin"], ["ui", t("tabUI"), "viewer"], ["account", t("myAccount"), "viewer"], ["log", t("tabLog"), "admin"], ["backup", t("tabBackup"), "admin"], ["about", t("tabAbout"), "viewer"]].filter(x => can(x[2]));
+  const tabs = [["ai", t("tabAI"), "admin"], ["staff", t("tabStaff"), "viewer"], ["users", t("tabUsers"), "admin"], ["ui", t("tabUI"), "viewer"], ["account", t("myAccount"), "viewer"], ["log", t("tabLog"), "admin"], ["backup", t("tabBackup"), "admin"], ["about", t("tabAbout"), "viewer"], ...(License.ownerKey ? [["issue", "👑 " + (LANG === "vi" ? "Cấp Key" : "Issue keys"), "viewer"]] : [])].filter(x => can(x[2]));
   let cur = APP.sub && tabs.find(x => x[0] === APP.sub) ? APP.sub : tabs[0][0];
   el.innerHTML = `<div class="page-title"><h2>⚙️ ${t("settings")}</h2></div><div class="tabs">${tabs.map(([k, l]) => `<button data-k="${k}" class="${k === cur ? "on" : ""}">${esc(l)}</button>`).join("")}</div><div id="setBody"></div>`;
   $$(".tabs button", el).forEach(b => b.onclick = () => { APP.sub = b.dataset.k; pgSettings(el); });
   const body = $("#setBody");
-  ({ ai: setAI, staff: setStaff, users: setUsers, ui: setUI, account: setAccount, log: setLog, backup: setBackup, about: setAbout }[cur])(body);
+  ({ ai: setAI, staff: setStaff, users: setUsers, ui: setUI, account: setAccount, log: setLog, backup: setBackup, about: setAbout, issue: setIssue }[cur])(body);
+}
+// ---------- CẤP KEY (chỉ chủ sở hữu đã nạp khóa ký) ----------
+async function setIssue(b) {
+  const vi = LANG === "vi";
+  const log = (await DB.kget("issuedKeys")) || [];
+  const now = Date.now();
+  b.innerHTML = `<div class="grid" style="grid-template-columns:1fr 1fr">
+    <div class="card"><h3>👑 ${vi ? "Phê duyệt & cấp Key" : "Approve & issue key"}</h3>
+      <label class="f">${vi ? "Dán mã yêu cầu (YC-…) người dùng gửi" : "Paste request code (YC-…)"}</label>
+      <textarea class="inp" id="is_req" rows="3" style="font-family:Consolas,monospace;font-size:.85em"></textarea>
+      <div id="is_info" class="small mt"></div>
+      <div class="row"><div class="grow"><label class="f">${vi ? "Thời hạn" : "Duration"}</label><select class="inp" id="is_days">${[[7, "7 ngày"], [30, "1 tháng"], [90, "3 tháng"], [180, "6 tháng"], [365, "1 năm"], [730, "2 năm"]].map(([d, l]) => `<option value="${d}" ${d === 30 ? "selected" : ""}>${vi ? l : d + " days"}</option>`).join("")}<option value="custom">${vi ? "Đến ngày…" : "Until date…"}</option></select></div>
+      <div class="grow hidden" id="is_dwrap"><label class="f">${vi ? "Hết hạn ngày" : "Expires on"}</label><input class="inp" type="date" id="is_date"></div></div>
+      <label class="f">${vi ? "Ghi chú" : "Note"}</label><input class="inp" id="is_note">
+      <button class="btn gold mt" id="is_go" style="width:100%">✔ ${vi ? "Phê duyệt & tạo Key" : "Approve & create key"}</button>
+      <div id="is_out"></div></div>
+    <div class="card"><h3>📜 ${vi ? "Hướng dẫn" : "How it works"}</h3><ol class="small" style="padding-left:18px">
+      <li>${vi ? "Người dùng mở trang web, điền họ tên, bấm <b>Tạo mã yêu cầu</b> và gửi mã cho anh/chị." : "User creates a request code and sends it to you."}</li>
+      <li>${vi ? "Dán mã vào ô bên trái, chọn thời hạn, bấm <b>Phê duyệt & tạo Key</b>." : "Paste it, choose a duration, create the key."}</li>
+      <li>${vi ? "Gửi Key lại cho người dùng. Key chỉ dùng được trên đúng trình duyệt đã tạo mã yêu cầu." : "Send the key back; it only works in that browser."}</li>
+      <li>${vi ? "Hết hạn: ứng dụng tự khóa, dữ liệu của họ vẫn giữ. Gia hạn bằng cách cấp Key mới." : "On expiry the app locks; issue a new key to renew."}</li>
+      <li>${vi ? "Thu hồi trước hạn: bấm <b>Thu hồi</b>, tải <code>revoked.json</code> và tải lên kho GitHub thay tệp cũ." : "To revoke early: mark revoked, download revoked.json and upload it to GitHub."}</li></ol>
+      <p class="small muted">${vi ? "Khóa ký chỉ nằm trên trình duyệt này. Giữ tệp khoa-ky-cap-key.json cẩn thận; mất tệp thì phải phát hành bản ứng dụng mới." : "The signing key stays in this browser. Keep the key file safe."}</p>
+      <button class="btn sm danger" id="is_rm">${vi ? "Gỡ khóa ký khỏi trình duyệt này" : "Remove signing key from this browser"}</button></div>
+  </div>
+  <div class="card mt"><div class="row"><h3 style="margin:0">🗂 ${vi ? "Key đã cấp" : "Issued keys"} (${log.length})</h3><span class="grow"></span><button class="btn sm" id="is_rev">⬇ revoked.json</button></div>
+  <table class="tbl mt"><tr><th>${vi ? "Người dùng" : "User"}</th><th>${vi ? "Thiết bị" : "Device"}</th><th>${vi ? "Cấp ngày" : "Issued"}</th><th>${vi ? "Hết hạn" : "Expires"}</th><th>${t("status")}</th><th></th></tr>
+  ${log.map((x, i) => `<tr><td><b>${esc(x.n)}</b><div class="small muted">${esc(x.o)} ${x.c ? "· " + esc(x.c) : ""} ${x.note ? "· " + esc(x.note) : ""}</div></td><td class="small"><code>${esc(x.d)}</code><br><code>${esc(x.k)}</code></td><td class="small">${fmtTime(x.iat)}</td><td class="small">${new Date(x.exp).toLocaleDateString(vi ? "vi-VN" : "en-GB")}</td>
+    <td>${x.revoked ? `<span class="badge b-err">${vi ? "Đã thu hồi" : "Revoked"}</span>` : x.exp < now ? `<span class="badge b-pause">${vi ? "Hết hạn" : "Expired"}</span>` : `<span class="badge b-ok">${vi ? "Còn " + Math.ceil((x.exp - now) / 86400000) + " ngày" : "Active"}</span>`}</td>
+    <td><button class="btn sm ${x.revoked ? "" : "danger"}" data-rv="${i}">${x.revoked ? (vi ? "Bỏ thu hồi" : "Unrevoke") : (vi ? "Thu hồi" : "Revoke")}</button></td></tr>`).join("") || `<tr><td class="muted">—</td></tr>`}</table></div>`;
+  const parse = () => { const p = License.parseRequest($("#is_req").value); $("#is_info").innerHTML = p ? `✅ <b>${esc(p.n)}</b> · ${esc(p.o)} · ${esc(p.c)}<br>${vi ? "Thiết bị" : "Device"}: <code>${esc(p.d)}</code> · ${vi ? "gửi lúc" : "sent"} ${fmtTime(p.ts)}` : ($("#is_req").value.trim() ? `<span style="color:var(--red)">${vi ? "Mã yêu cầu không hợp lệ." : "Invalid request code."}</span>` : ""); return p; };
+  $("#is_req").oninput = parse;
+  $("#is_days").onchange = e => $("#is_dwrap").classList.toggle("hidden", e.target.value !== "custom");
+  $("#is_go").onclick = async () => {
+    const p = parse(); if (!p) return;
+    let days = $("#is_days").value;
+    if (days === "custom") { const d = $("#is_date").value; if (!d) return; days = (new Date(d + "T23:59:59").getTime() - Date.now()) / 86400000; if (days <= 0) return toast(vi ? "Ngày hết hạn phải sau hôm nay." : "Date must be in the future.", "err"); }
+    const { key, p: kp } = await License.issue({ name: p.n, unit: p.o, contact: p.c, device: p.d, days: +days, note: $("#is_note").value });
+    await audit("license_issue", `${kp.k} → ${p.n} (${p.d}) đến ${new Date(kp.exp).toISOString().slice(0, 10)}`);
+    $("#is_out").innerHTML = `<div class="msg ok">${vi ? "Đã cấp Key cho" : "Key issued to"} <b>${esc(p.n)}</b>, ${vi ? "hạn đến" : "valid until"} <b>${new Date(kp.exp).toLocaleDateString(vi ? "vi-VN" : "en-GB")}</b></div><textarea class="inp mt" rows="4" readonly id="is_key" style="font-family:Consolas,monospace;font-size:.8em">${key}</textarea><button class="btn sm gold mt" id="is_copy">📋 ${vi ? "Sao chép Key" : "Copy key"}</button>`;
+    $("#is_copy").onclick = () => navigator.clipboard.writeText(key).then(() => toast(vi ? "Đã sao chép Key." : "Copied.", "ok"));
+    setTimeout(() => { const keep = $("#is_out").innerHTML; setIssue(b).then(() => { $("#is_out").innerHTML = keep; $("#is_copy").onclick = () => navigator.clipboard.writeText(key).then(() => toast(vi ? "Đã sao chép Key." : "Copied.", "ok")); }); }, 50);
+  };
+  $$("[data-rv]", b).forEach(x => x.onclick = async () => { const l = (await DB.kget("issuedKeys")) || []; const k = l[+x.dataset.rv]; k.revoked = !k.revoked; await DB.kset("issuedKeys", l); await audit(k.revoked ? "license_revoke" : "license_unrevoke", k.k + " " + k.n); toast(vi ? "Nhớ tải revoked.json và cập nhật lên GitHub." : "Download revoked.json and update GitHub.", "warn", 7000); setIssue(b); });
+  $("#is_rev").onclick = async () => { const l = (await DB.kget("issuedKeys")) || []; downloadBlob(new Blob([JSON.stringify(l.filter(x => x.revoked).map(x => ({ k: x.k, n: x.n })), null, 2)], { type: "application/json" }), "revoked.json"); };
+  $("#is_rm").onclick = async () => { if (!(await confirmDlg(vi ? "Gỡ khóa ký khỏi trình duyệt này? Bạn sẽ cần nạp lại tệp khóa ký để cấp Key." : "Remove signing key?"))) return; await License.removeOwner(); location.reload(); };
 }
 async function setAI(b) {
   const c = AI.cfg, ol = await AI.checkOllama();
@@ -1128,7 +1233,9 @@ function setUI(b) {
 }
 function setAccount(b) {
   const u = APP.user;
-  b.innerHTML = `<div class="card" style="max-width:520px"><h3>👤 ${esc(u.displayName)}</h3><p class="small muted">${esc(u.username)} · ${t("r_" + u.role)} · ${esc(u.unit || "")}</p>
+  const li = License.info;
+  const licHtml = li && li.ok ? (li.owner ? `<div class="msg ok">👑 ${LANG === "vi" ? "Chủ sở hữu (đã nạp khóa ký)" : "Owner"}</div>` : `<div class="msg info">🔑 Key <code>${esc(li.p.k)}</code> · ${esc(li.p.n)}<br>${LANG === "vi" ? "Hạn dùng đến" : "Valid until"} <b>${new Date(li.p.exp).toLocaleDateString(LANG === "vi" ? "vi-VN" : "en-GB")}</b> (${License.daysLeft()} ${LANG === "vi" ? "ngày" : "days"})</div>`) : "";
+  b.innerHTML = `<div class="card" style="max-width:520px">${licHtml}<h3>👤 ${esc(u.displayName)}</h3><p class="small muted">${esc(u.username)} · ${t("r_" + u.role)} · ${esc(u.unit || "")}</p>
     <label class="f">${t("displayName")}</label><input class="inp" id="ac_n" value="${esc(u.displayName)}">
     <label class="f">${t("unit")}</label><input class="inp" id="ac_u" value="${esc(u.unit || "")}">
     <button class="btn mt" id="ac_save">💾 ${t("save")}</button>
