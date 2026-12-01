@@ -28,8 +28,8 @@ Văn phòng AI Agent: Giám đốc AI tiếp nhận yêu cầu, phân công cho 
 
 ## 2. Lần đầu sử dụng
 1. Xem video giới thiệu (có nút **Bỏ qua**).
-2. **Thiết lập lần đầu:** tên đăng nhập mặc định `tranthanhphucbvdkgr`. Bạn tự đặt mật khẩu (≥ 8 ký tự, có chữ hoa, chữ thường, chữ số, ký tự đặc biệt).
-3. Chép lại **mã khôi phục** (chỉ hiện một lần). Dùng mã này nếu quên mật khẩu Quản trị.
+2. **Tài khoản Quản trị mặc định:** tên đăng nhập `tranthanhphucbvdkgr`, mật khẩu mặc định do tác giả giữ. Lần đăng nhập đầu tiên trên mỗi trình duyệt sẽ **bắt buộc đổi mật khẩu** (≥ 8 ký tự, có chữ hoa, chữ thường, chữ số, ký tự đặc biệt). Sau đó đổi lúc nào cũng được trong **Tài khoản của tôi**.
+3. Chép lại **mã khôi phục** (chỉ hiện một lần, ngay sau khi đổi mật khẩu). Dùng mã này nếu quên mật khẩu Quản trị.
 
 ## 3. Quy trình làm việc
 1. **Văn phòng → ＋** để tạo dự án (hoặc vào mục **Dự án**).

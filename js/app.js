@@ -105,7 +105,16 @@ async function startAuth() {
   const lic = await License.check();
   if (!lic.ok) return renderAuth("license", lic);
   const users = await DB.all("users");
-  renderAuth(users.length ? "login" : "setup");
+  if (!users.length) await seedDefaultAdmin();
+  renderAuth("login");
+}
+// Tài khoản Quản trị mặc định của tác giả. Mã nguồn chỉ chứa chuỗi băm PBKDF2, không chứa mật khẩu.
+// Lần đăng nhập đầu trên mỗi trình duyệt bắt buộc đổi mật khẩu; sau đó đổi bất kỳ lúc nào trong "Tài khoản của tôi".
+const DEFAULT_ADMIN = { username: "tranthanhphucbvdkgr", displayName: "Trần Thanh Phúc", pw: { salt: "+Vi1XUGMLU8gEq4XAgWkXg==", hash: "dpMT2i82U4Sh2Wa6vwvMIXrFDocwfBZZsqAeQ1YlQDo=", algo: "PBKDF2-SHA256-210000" } };
+async function seedDefaultAdmin() {
+  const u = DEFAULT_ADMIN.username;
+  await DB.put("users", { id: u, username: u, displayName: DEFAULT_ADMIN.displayName, unit: "", role: "admin", status: "active", pw: { ...DEFAULT_ADMIN.pw }, mustChange: true, failCount: 0, lockUntil: 0, createdAt: Date.now(), isDefault: true });
+  await DB.put("audit", { id: uid("a"), ts: Date.now(), user: u, action: "seed_admin", detail: "Tạo tài khoản Quản trị mặc định" });
 }
 // Kiểm tra Key định kỳ khi đang dùng
 setInterval(async () => {
@@ -190,10 +199,11 @@ function renderAuth(view, extra = {}) {
       renderAuth("recovery", { code });
     };
   } else if (view === "recovery") {
-    box.innerHTML = authHead() + `<h3>${t("recoveryTitle")}</h3><p class="muted">${t("recoveryDesc")}</p><div class="code-box">${extra.code}</div><button class="btn primary" style="width:100%" onclick="renderAuth('login')">${t("savedIt")}</button>`;
+    box.innerHTML = authHead() + `<h3>${t("recoveryTitle")}</h3><p class="muted">${t("recoveryDesc")}</p><div class="code-box">${extra.code}</div><button class="btn primary" style="width:100%" id="rc_ok">${t("savedIt")}</button>`;
+    $("#rc_ok").onclick = () => extra.user ? enterApp(extra.user) : renderAuth("login");
   } else if (view === "login") {
     box.innerHTML = authHead() + `
-      <label class="f">${t("username")}</label><input class="inp" id="li_user" autocomplete="username">
+      <label class="f">${t("username")}</label><input class="inp" id="li_user" autocomplete="username" value="${esc(localStorage.getItem("ttdh.lastUser") || DEFAULT_ADMIN.username)}">
       <label class="f">${t("password")}</label>${pwField("li_pw")}
       <button class="btn primary mt" style="width:100%" id="li_go">${t("login")}</button>
       <div id="li_msg"></div>
@@ -204,7 +214,7 @@ function renderAuth(view, extra = {}) {
     $("#li_pw").onkeydown = e => { if (e.key === "Enter") go(); };
     $("#li_reg").onclick = e => { e.preventDefault(); renderAuth("register"); };
     $("#li_forgot").onclick = e => { e.preventDefault(); renderAuth("forgot"); };
-    setTimeout(() => $("#li_user").focus(), 50);
+    setTimeout(() => ($("#li_user").value ? $("#li_pw") : $("#li_user")).focus(), 50);
   } else if (view === "register") {
     box.innerHTML = authHead() + `<h3>${t("requestAccount")}</h3>
       <label class="f">${t("username")}</label><input class="inp" id="rg_user">
@@ -252,8 +262,14 @@ function renderAuth(view, extra = {}) {
       if (!Sec.strong(pw)) return msg(t("pwWeak"));
       if (pw !== $("#mc_pw2").value) return msg(t("pwMismatch"));
       const u = await DB.get("users", APP.user.username);
-      u.pw = await Sec.hash(pw); u.mustChange = false; await DB.put("users", u);
+      if (await Sec.verify(pw, u.pw)) return msg(LANG === "vi" ? "Mật khẩu mới phải khác mật khẩu hiện tại." : "New password must differ from the current one.");
+      u.pw = await Sec.hash(pw); u.mustChange = false; delete u.isDefault; await DB.put("users", u);
       await audit("change_pw", "Đổi mật khẩu lần đầu");
+      if (u.role === "admin" && !(await DB.kget("recovery"))) {
+        const code = Sec.recoveryCode();
+        await DB.kset("recovery", { user: u.username, ...(await Sec.hash(code.replace(/-/g, ""))) });
+        return renderAuth("recovery", { code, user: u });
+      }
       enterApp(u);
     };
   }
@@ -273,6 +289,7 @@ async function doLogin(username, pw) {
   if (u.status === "pending") return msg(t("pending"));
   if (u.status === "disabled") return msg(t("disabled"));
   u.failCount = 0; u.lockUntil = 0; u.lastLogin = Date.now(); await DB.put("users", u);
+  localStorage.setItem("ttdh.lastUser", u.username);
   APP.user = u; await audit("login", "");
   if (u.mustChange) return renderAuth("mustchange");
   enterApp(u);
