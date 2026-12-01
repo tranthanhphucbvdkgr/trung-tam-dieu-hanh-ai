@@ -1,0 +1,1195 @@
+/* ỨNG DỤNG CHÍNH: đăng nhập, phân quyền, giao diện, dự án, bộ điều phối Agent, xuất tài liệu, bảng điều hành, kho dữ liệu, cài đặt */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+const APP = window.APP = {
+  user: null, agents: [], page: "office", projectId: null, notifs: [],
+  ui: { theme: "dark", fontSize: 15, eco: false, introEvery: true, idleMin: 30, sound: false },
+  lastActive: Date.now(), attachments: [],
+};
+const ROLE_RANK = { viewer: 0, user: 1, approver: 2, admin: 3 };
+const can = r => APP.user && ROLE_RANK[APP.user.role] >= ROLE_RANK[r];
+
+// ================= TIỆN ÍCH GIAO DIỆN =================
+function toast(msg, kind = "info", ms = 4200) {
+  const d = document.createElement("div");
+  d.className = "toast " + kind; d.textContent = msg;
+  $("#toasts").appendChild(d); setTimeout(() => d.remove(), ms);
+}
+function modal(html, { wide = false, onClose } = {}) {
+  const bg = document.createElement("div");
+  bg.className = "modal-bg";
+  bg.innerHTML = `<div class="card modal ${wide ? "wide" : ""}">${html}</div>`;
+  $("#modalRoot").appendChild(bg);
+  const close = () => { bg.remove(); onClose && onClose(); };
+  bg.addEventListener("mousedown", e => { if (e.target === bg) close(); });
+  bg.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+  $$("[data-close]", bg).forEach(b => b.onclick = close);
+  const first = $("input,textarea,select", bg); if (first) setTimeout(() => first.focus(), 50);
+  return { el: bg, close };
+}
+function choice(title, desc, opts) {
+  return new Promise(res => {
+    const m = modal(`<h3>${esc(title)}</h3><div>${desc}</div><div class="actions">${opts.map((o, i) => `<button class="btn ${o.cls || ""}" data-i="${i}">${esc(o.label)}</button>`).join("")}</div>`, { onClose: () => res(null) });
+    $$("[data-i]", m.el).forEach(b => b.onclick = () => { const v = opts[+b.dataset.i].value; m.el.remove(); res(v); });
+  });
+}
+const confirmDlg = (txt) => choice("⚠", esc(txt), [{ label: t("cancel"), value: false }, { label: "OK", value: true, cls: "primary" }]);
+function pwField(id, ph = "") {
+  return `<div class="pw-wrap"><input class="inp" type="password" id="${id}" autocomplete="new-password" placeholder="${esc(ph)}"><button type="button" title="${t("show")}" onclick="const i=this.previousElementSibling;i.type=i.type==='password'?'text':'password';this.textContent=i.type==='password'?'👁':'🙈'">👁</button></div>`;
+}
+function langSwitch() { return `<span class="lang-sw"><button class="${LANG === "vi" ? "on" : ""}" onclick="setLang('vi')">VI</button><button class="${LANG === "en" ? "on" : ""}" onclick="setLang('en')">EN</button></span>`; }
+function applyStatic() { $$("[data-t]").forEach(e => e.textContent = t(e.dataset.t)); }
+const stBadge = s => { const cls = { NEW: "b-new", RECEIVED: "b-new", ANALYZING: "b-run", ASSIGNING: "b-run", WORKING: "b-run", SYNTH: "b-run", QA: "b-qa", RETURNED: "b-err", AWAITING: "b-wait", DONE: "b-ok", REJECTED: "b-err", ERROR: "b-err", PAUSED: "b-pause", ASKING: "b-wait" }[s] || ""; return `<span class="badge ${cls}">${t("st_" + s)}</span>`; };
+async function audit(action, detail = "") { await DB.put("audit", { id: uid("a"), ts: Date.now(), user: APP.user ? APP.user.username : "-", action, detail: String(detail).slice(0, 300) }); }
+function notify(text, kind = "info", taskId) { APP.notifs.unshift({ ts: Date.now(), text, kind, taskId, read: false }); APP.notifs = APP.notifs.slice(0, 40); renderBell(); }
+
+// ================= KHỞI ĐỘNG =================
+async function boot() {
+  await DB.open();
+  APP.ui = { ...APP.ui, ...(await DB.kget("ui", {})) };
+  applyUi();
+  setLang(LANG);
+  applyStatic();
+  await AI.load();
+  AI.checkOllama().then(updateStatus);
+  APP.agents = await DB.kget("agents", null) || DEFAULT_AGENTS.map(a => ({ ...a }));
+  syncAgentsToOffice();
+  Office.setEco(APP.ui.eco); Office.setSound(APP.ui.sound);
+  window.addEventListener("langchange", () => { applyStatic(); syncAgentsToOffice(); if (APP.user) renderShell(); else renderAuth(APP.authView || "login"); });
+  window.addEventListener("online", () => { toast(t("netBack"), "ok"); updateStatus(); Orch.netBack(); });
+  window.addEventListener("offline", () => { toast(t("netLost"), "warn"); updateStatus(); });
+  ["mousemove", "keydown", "click", "wheel"].forEach(e => window.addEventListener(e, () => APP.lastActive = Date.now(), { passive: true }));
+  setInterval(checkIdle, 20000);
+  setInterval(() => AI.checkOllama().then(updateStatus), 60000);
+  document.addEventListener("keydown", e => {
+    if (APP.page !== "office" || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+    if (e.key === "q" || e.key === "Q") Office.rotate(-1);
+    if (e.key === "e" || e.key === "E") Office.rotate(1);
+  });
+  const seen = sessionStorage.getItem("introSeen");
+  if (APP.ui.introEvery || !(await DB.kget("introOnce"))) { if (!seen) return showIntro(); }
+  startAuth();
+}
+function applyUi() {
+  document.body.classList.toggle("light", APP.ui.theme === "light");
+  document.documentElement.style.setProperty("--fs", APP.ui.fontSize + "px");
+}
+function syncAgentsToOffice() {
+  const map = {};
+  for (const a of APP.agents) map[a.id] = { name: a.name, short: a.short, title: a.title, zone: a.zone };
+  Office.setAgents(map);
+}
+
+// ================= VIDEO GIỚI THIỆU =================
+function showIntro() {
+  const box = $("#intro"), v = $("#introVideo");
+  box.classList.remove("hidden");
+  $("#introStart").classList.remove("hidden"); v.classList.add("hidden"); v.currentTime = 0;
+  const done = () => { v.pause(); box.classList.add("hidden"); sessionStorage.setItem("introSeen", "1"); DB.kset("introOnce", true); if (!APP.user) startAuth(); };
+  $("#introSkip").onclick = done;
+  v.onended = done;
+  v.onerror = done;
+  $("#introGo").onclick = async () => {
+    $("#introStart").classList.add("hidden"); v.classList.remove("hidden");
+    v.muted = false;
+    try { await v.play(); } catch { v.muted = true; try { await v.play(); $("#introUnmute").classList.remove("hidden"); } catch { done(); } }
+  };
+  $("#introUnmute").onclick = () => { v.muted = false; $("#introUnmute").classList.add("hidden"); };
+}
+
+// ================= ĐĂNG NHẬP & THIẾT LẬP =================
+async function startAuth() {
+  const users = await DB.all("users");
+  $("#authScreen").classList.remove("hidden");
+  Office.attach($("#authBg"), false); Office.start();
+  renderAuth(users.length ? "login" : "setup");
+}
+function authHead() {
+  return `<div class="auth-lang">${langSwitch()}</div><div class="auth-head"><img src="assets/logo-512.png" alt="logo"><div class="app-title">${t("appName")}</div><div class="author">${t("author")}</div></div>`;
+}
+function renderAuth(view, extra = {}) {
+  APP.authView = view;
+  const box = $("#authBox");
+  if (view === "setup") {
+    box.innerHTML = authHead() + `<h3>${t("setupTitle")}</h3><p class="muted small">${t("setupDesc")}</p>
+      <label class="f">${t("username")}</label><input class="inp" id="su_user" value="tranthanhphucbvdkgr">
+      <label class="f">${t("displayName")}</label><input class="inp" id="su_name" value="Trần Thanh Phúc">
+      <label class="f">${t("unit")}</label><input class="inp" id="su_unit" placeholder="VD: Bệnh viện Đa khoa…">
+      <label class="f">${t("password")}</label>${pwField("su_pw")}
+      <label class="f">${t("confirmPw")}</label>${pwField("su_pw2")}
+      <p class="small muted">${t("pwRule")}</p>
+      <button class="btn primary" style="width:100%" id="su_go">${t("createAdmin")}</button><div id="su_msg"></div>`;
+    $("#su_go").onclick = async () => {
+      const u = $("#su_user").value.trim(), pw = $("#su_pw").value, pw2 = $("#su_pw2").value;
+      const msg = (m, k = "err") => $("#su_msg").innerHTML = `<div class="msg ${k}">${esc(m)}</div>`;
+      if (!u) return msg(t("username") + "?");
+      if (!Sec.strong(pw)) return msg(t("pwWeak") + " " + t("pwRule"));
+      if (pw !== pw2) return msg(t("pwMismatch"));
+      $("#su_go").disabled = true;
+      const code = Sec.recoveryCode();
+      await DB.put("users", { id: u, username: u, displayName: $("#su_name").value.trim() || u, unit: $("#su_unit").value.trim(), role: "admin", status: "active", pw: await Sec.hash(pw), mustChange: false, failCount: 0, lockUntil: 0, createdAt: Date.now() });
+      await DB.kset("recovery", { user: u, ...(await Sec.hash(code.replace(/-/g, ""))) });
+      APP.user = { username: u }; await audit("setup", "Tạo tài khoản Quản trị"); APP.user = null;
+      renderAuth("recovery", { code });
+    };
+  } else if (view === "recovery") {
+    box.innerHTML = authHead() + `<h3>${t("recoveryTitle")}</h3><p class="muted">${t("recoveryDesc")}</p><div class="code-box">${extra.code}</div><button class="btn primary" style="width:100%" onclick="renderAuth('login')">${t("savedIt")}</button>`;
+  } else if (view === "login") {
+    box.innerHTML = authHead() + `
+      <label class="f">${t("username")}</label><input class="inp" id="li_user" autocomplete="username">
+      <label class="f">${t("password")}</label>${pwField("li_pw")}
+      <button class="btn primary mt" style="width:100%" id="li_go">${t("login")}</button>
+      <div id="li_msg"></div>
+      <div class="row mt small" style="justify-content:space-between"><a href="#" id="li_reg">${t("requestAccount")}</a><a href="#" id="li_forgot">${t("forgot")}</a></div>`;
+    $("#li_pw").setAttribute("autocomplete", "current-password");
+    const go = () => doLogin($("#li_user").value.trim(), $("#li_pw").value);
+    $("#li_go").onclick = go;
+    $("#li_pw").onkeydown = e => { if (e.key === "Enter") go(); };
+    $("#li_reg").onclick = e => { e.preventDefault(); renderAuth("register"); };
+    $("#li_forgot").onclick = e => { e.preventDefault(); renderAuth("forgot"); };
+    setTimeout(() => $("#li_user").focus(), 50);
+  } else if (view === "register") {
+    box.innerHTML = authHead() + `<h3>${t("requestAccount")}</h3>
+      <label class="f">${t("username")}</label><input class="inp" id="rg_user">
+      <label class="f">${t("displayName")}</label><input class="inp" id="rg_name">
+      <label class="f">${t("unit")}</label><input class="inp" id="rg_unit">
+      <label class="f">${t("password")}</label>${pwField("rg_pw")}<p class="small muted">${t("pwRule")}</p>
+      <div class="row"><button class="btn ghost" onclick="renderAuth('login')">${t("back")}</button><button class="btn primary grow" id="rg_go">${t("requestAccount")}</button></div><div id="rg_msg"></div>`;
+    $("#rg_go").onclick = async () => {
+      const u = $("#rg_user").value.trim().toLowerCase(), pw = $("#rg_pw").value;
+      const msg = (m, k = "err") => $("#rg_msg").innerHTML = `<div class="msg ${k}">${esc(m)}</div>`;
+      if (!/^[a-z0-9._-]{3,40}$/.test(u)) return msg(t("username") + ": a-z, 0-9, . _ -");
+      if (await DB.get("users", u)) return msg(t("userExists"));
+      if (!Sec.strong(pw)) return msg(t("pwWeak"));
+      await DB.put("users", { id: u, username: u, displayName: $("#rg_name").value.trim() || u, unit: $("#rg_unit").value.trim(), role: "user", status: "pending", pw: await Sec.hash(pw), mustChange: false, failCount: 0, lockUntil: 0, createdAt: Date.now() });
+      await DB.put("audit", { id: uid("a"), ts: Date.now(), user: u, action: "register", detail: "Yêu cầu cấp tài khoản" });
+      msg(t("regSent"), "ok"); $("#rg_go").disabled = true;
+    };
+  } else if (view === "forgot") {
+    box.innerHTML = authHead() + `<h3>${t("forgot")}</h3>
+      <label class="f">${t("username")} (Quản trị)</label><input class="inp" id="fg_user" value="tranthanhphucbvdkgr">
+      <label class="f">${t("recoveryCode")}</label><input class="inp" id="fg_code" placeholder="XXXX-XXXX-XXXX" style="text-transform:uppercase">
+      <label class="f">${t("newPw")}</label>${pwField("fg_pw")}<p class="small muted">${t("pwRule")}</p>
+      <div class="row"><button class="btn ghost" onclick="renderAuth('login')">${t("back")}</button><button class="btn primary grow" id="fg_go">${t("resetPw")}</button></div><div id="fg_msg"></div>`;
+    $("#fg_go").onclick = async () => {
+      const msg = (m, k = "err") => $("#fg_msg").innerHTML = `<div class="msg ${k}">${esc(m)}</div>`;
+      const rec = await DB.kget("recovery"), u = $("#fg_user").value.trim();
+      const code = $("#fg_code").value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (!rec || rec.user !== u || !(await Sec.verify(code, rec))) return msg(t("badCode"));
+      if (!Sec.strong($("#fg_pw").value)) return msg(t("pwWeak"));
+      const user = await DB.get("users", u);
+      user.pw = await Sec.hash($("#fg_pw").value); user.failCount = 0; user.lockUntil = 0; user.status = "active";
+      await DB.put("users", user);
+      const nc = Sec.recoveryCode();
+      await DB.kset("recovery", { user: u, ...(await Sec.hash(nc.replace(/-/g, ""))) });
+      await DB.put("audit", { id: uid("a"), ts: Date.now(), user: u, action: "recover", detail: "Đặt lại mật khẩu bằng mã khôi phục" });
+      renderAuth("recovery", { code: nc });
+    };
+  } else if (view === "mustchange") {
+    box.innerHTML = authHead() + `<div class="msg info">${t("mustChange")}</div>
+      <label class="f">${t("newPw")}</label>${pwField("mc_pw")}<label class="f">${t("confirmPw")}</label>${pwField("mc_pw2")}
+      <p class="small muted">${t("pwRule")}</p><button class="btn primary" style="width:100%" id="mc_go">${t("changePw")}</button><div id="mc_msg"></div>`;
+    $("#mc_go").onclick = async () => {
+      const msg = m => $("#mc_msg").innerHTML = `<div class="msg err">${esc(m)}</div>`;
+      const pw = $("#mc_pw").value;
+      if (!Sec.strong(pw)) return msg(t("pwWeak"));
+      if (pw !== $("#mc_pw2").value) return msg(t("pwMismatch"));
+      const u = await DB.get("users", APP.user.username);
+      u.pw = await Sec.hash(pw); u.mustChange = false; await DB.put("users", u);
+      await audit("change_pw", "Đổi mật khẩu lần đầu");
+      enterApp(u);
+    };
+  }
+}
+async function doLogin(username, pw) {
+  const msg = (m) => $("#li_msg").innerHTML = `<div class="msg err">${esc(m)}</div>`;
+  const u = await DB.get("users", username);
+  if (!u) { await sleep(400); return msg(t("badLogin")); }
+  if (u.lockUntil > Date.now()) return msg(t("locked", { m: Math.ceil((u.lockUntil - Date.now()) / 60000) }));
+  if (!(await Sec.verify(pw, u.pw))) {
+    u.failCount = (u.failCount || 0) + 1;
+    if (u.failCount >= 5) { u.lockUntil = Date.now() + 5 * 60000; u.failCount = 0; await DB.put("users", u); await DB.put("audit", { id: uid("a"), ts: Date.now(), user: username, action: "lock", detail: "Khóa 5 phút do sai mật khẩu 5 lần" }); return msg(t("locked", { m: 5 })); }
+    await DB.put("users", u);
+    await DB.put("audit", { id: uid("a"), ts: Date.now(), user: username, action: "login_fail", detail: "" });
+    return msg(t("badLogin") + " " + t("triesLeft", { n: 5 - u.failCount }));
+  }
+  if (u.status === "pending") return msg(t("pending"));
+  if (u.status === "disabled") return msg(t("disabled"));
+  u.failCount = 0; u.lockUntil = 0; u.lastLogin = Date.now(); await DB.put("users", u);
+  APP.user = u; await audit("login", "");
+  if (u.mustChange) return renderAuth("mustchange");
+  enterApp(u);
+}
+async function enterApp(u) {
+  APP.user = u; APP.lastActive = Date.now();
+  $("#authScreen").classList.add("hidden");
+  $("#app").classList.remove("hidden");
+  APP.projectId = (await DB.kget("lastProject")) || null;
+  if (u.role === "admin") { const pend = (await DB.all("users")).filter(x => x.status === "pending"); if (pend.length) notify((LANG === "vi" ? "Có " : "") + pend.length + (LANG === "vi" ? " yêu cầu cấp tài khoản chờ duyệt." : " account request(s) pending."), "warn"); }
+  autoBackup();
+  go("office");
+}
+async function logout(reason) {
+  if (APP.user) await audit("logout", reason || "");
+  APP.user = null;
+  $("#app").classList.add("hidden"); $("#app").innerHTML = "";
+  startAuth();
+  if (reason) setTimeout(() => toast(reason, "warn", 8000), 300);
+}
+function checkIdle() {
+  if (!APP.user) return;
+  if (Date.now() - APP.lastActive > (APP.ui.idleMin || 30) * 60000) logout(t("autoLogout"));
+}
+
+// ================= KHUNG ỨNG DỤNG =================
+const PAGES = [["office", "🏢"], ["projects", "📁"], ["dashboard", "📊"], ["archive", "🗄️"], ["org", "🧩"], ["settings", "⚙️"]];
+function renderShell() {
+  const u = APP.user;
+  $("#app").innerHTML = `
+  <header class="topbar">
+    <img class="logo" src="assets/logo-128.png" alt="logo" title="${esc(t("author"))}" onclick="go('settings','about')">
+    <div class="brand"><div class="name">${t("appName")}</div><div class="sub">${t("author")}</div></div>
+    <div class="tools">
+      <span class="status-pill" id="statusPill" onclick="go('settings','ai')"><span class="dot" id="statusDot"></span><span id="statusTxt"></span></span>
+      ${langSwitch()}
+      <span class="bell"><button class="btn icon" id="bellBtn" title="${t("notifications")}">🔔</button><span class="cnt hidden" id="bellCnt"></span></span>
+      <span class="user-menu"><button class="btn" id="userBtn">👤 ${esc(u.displayName)} ▾</button></span>
+    </div>
+  </header>
+  <div class="main">
+    <nav class="sidenav">${PAGES.map(([p, ic]) => `<button data-p="${p}" class="${APP.page === p ? "on" : ""}"><span class="ic">${ic}</span><span class="lbl">${t(p)}</span></button>`).join("")}
+      <div class="foot">${esc(u.displayName)}<br>${t("r_" + u.role)}<br><br>© Trần Thanh Phúc</div></nav>
+    <section id="page" class="page"></section>
+  </div>`;
+  $$(".sidenav button").forEach(b => b.onclick = () => go(b.dataset.p));
+  $("#bellBtn").onclick = showNotifs;
+  $("#userBtn").onclick = e => { e.stopPropagation(); userMenu(); };
+  updateStatus(); renderBell();
+  renderPage();
+}
+function go(page, sub) {
+  APP.page = page; APP.sub = sub;
+  if (!$("#page")) return renderShell();
+  $$(".sidenav button").forEach(b => b.classList.toggle("on", b.dataset.p === page));
+  renderPage();
+}
+function renderPage() {
+  const el = $("#page");
+  el.className = "page" + (APP.page === "office" ? " office" : "");
+  ({ office: pgOffice, projects: pgProjects, dashboard: pgDashboard, archive: pgArchive, org: pgOrg, settings: pgSettings }[APP.page] || pgOffice)(el);
+}
+function updateStatus() {
+  const d = $("#statusDot"), tx = $("#statusTxt"); if (!d) return;
+  const k = AI.statusKind();
+  d.className = "dot " + k;
+  tx.textContent = (k === "on" ? t("online") : k === "off" ? t("offline") : t("simulate")) + (AI.cfg.mode === "auto" ? " · " + t("auto") : "");
+}
+function renderBell() {
+  const c = $("#bellCnt"); if (!c) return;
+  const n = APP.notifs.filter(x => !x.read).length;
+  c.textContent = n; c.classList.toggle("hidden", !n);
+}
+function showNotifs() {
+  APP.notifs.forEach(n => n.read = true); renderBell();
+  modal(`<h3>🔔 ${t("notifications")}</h3>${APP.notifs.length ? APP.notifs.map(n => `<div class="msg ${n.kind === "err" ? "err" : n.kind === "ok" ? "ok" : "info"}"><span class="small muted">${fmtTime(n.ts)}</span><br>${esc(n.text)} ${n.taskId ? `<a href="#" onclick="openTask('${n.taskId}');return false">${t("viewResult")}</a>` : ""}</div>`).join("") : `<p class="muted">${t("noNotif")}</p>`}<div class="actions"><button class="btn" data-close>${t("close")}</button></div>`);
+}
+function userMenu() {
+  const host = $(".user-menu");
+  if ($(".dropdown", host)) return $(".dropdown", host).remove();
+  const d = document.createElement("div");
+  d.className = "dropdown";
+  d.innerHTML = `<div class="head"><b>${esc(APP.user.displayName)}</b><br><span class="small muted">${esc(APP.user.username)} · ${t("r_" + APP.user.role)}</span></div>
+    <button data-a="acc">🔑 ${t("myAccount")} / ${t("changePw")}</button>
+    <button data-a="theme">${APP.ui.theme === "dark" ? "☀️ " + t("light") : "🌙 " + t("dark")}</button>
+    <button data-a="out">🚪 ${t("logout")}</button>`;
+  host.appendChild(d);
+  d.onclick = e => {
+    const a = e.target.closest("button")?.dataset.a; d.remove();
+    if (a === "acc") go("settings", "account");
+    if (a === "theme") { APP.ui.theme = APP.ui.theme === "dark" ? "light" : "dark"; DB.kset("ui", APP.ui); applyUi(); }
+    if (a === "out") logout();
+  };
+  setTimeout(() => document.addEventListener("click", () => d.remove(), { once: true }), 0);
+}
+
+// ================= TRANG VĂN PHÒNG =================
+async function pgOffice(el) {
+  const projects = (await DB.all("projects")).sort((a, b) => b.updatedAt - a.updatedAt);
+  if (APP.projectId && !projects.find(p => p.id === APP.projectId)) APP.projectId = null;
+  el.innerHTML = `
+  <div class="office-left">
+    <div class="stage" id="stage">
+      <canvas id="officeCanvas"></canvas>
+      <div class="stage-ctl">
+        <button class="btn sm" id="oc_reset" title="${t("resetView")}">🎯 ${t("resetView")}</button>
+        <button class="btn sm" id="oc_rl" title="${t("rotate")} (Q)">⟲</button>
+        <button class="btn sm" id="oc_rr" title="${t("rotate")} (E)">⟳</button>
+        <button class="btn sm" id="oc_zi" title="${t("zoomIn")}">＋</button>
+        <button class="btn sm" id="oc_zo" title="${t("zoomOut")}">－</button>
+        <button class="btn sm ${APP.ui.eco ? "gold" : ""}" id="oc_eco">🍃 ${t("eco")}</button>
+        <button class="btn sm ${APP.ui.sound ? "gold" : ""}" id="oc_snd">${APP.ui.sound ? "🔊" : "🔇"} ${t("sound")}</button>
+      </div>
+      <div class="fps" id="fpsTag"></div>
+      <div class="stage-legend">${t("legend")}</div>
+      <div id="infoCard"></div>
+    </div>
+    <div class="progressbar" id="progress"></div>
+  </div>
+  <aside class="chat" id="chatPane">
+    <div class="chat-head">
+      <div class="row"><b style="color:var(--gold)">💬 ${t("assignTitle")}</b></div>
+      <div class="row mt" style="margin-top:8px"><select class="inp" id="projSel" style="flex:1"><option value="">${t("noProject")}</option>${projects.map(p => `<option value="${p.id}" ${p.id === APP.projectId ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
+      <button class="btn icon" title="${t("newProject")}" id="newProjBtn">＋</button></div>
+    </div>
+    <div class="chat-body" id="chatBody"></div>
+    <div class="chat-foot" id="chatFoot">
+      <div class="attach-list" id="attachList"></div>
+      <textarea class="inp" id="reqInput" rows="3" placeholder="${esc(t("reqPlaceholder"))}"></textarea>
+      <div class="row" style="margin-top:8px">
+        <label class="btn sm" title="${t("attach")}">📎 ${t("attach")}<input type="file" id="fileInp" multiple hidden accept=".docx,.pdf,.xlsx,.pptx,.txt,.md,.csv,.doc,.xls,.png,.jpg,.jpeg"></label>
+        <span class="grow"></span>
+        <button class="btn primary" id="sendBtn">🚀 ${t("send")}</button>
+      </div>
+    </div>
+  </aside>`;
+  Office.attach($("#officeCanvas")); Office.start();
+  Office.onPick(showInfoCard);
+  $("#oc_reset").onclick = () => Office.reset();
+  $("#oc_rl").onclick = () => Office.rotate(-1);
+  $("#oc_rr").onclick = () => Office.rotate(1);
+  $("#oc_zi").onclick = () => Office.zoomBy(1.15);
+  $("#oc_zo").onclick = () => Office.zoomBy(1 / 1.15);
+  $("#oc_eco").onclick = () => { APP.ui.eco = !APP.ui.eco; Office.setEco(APP.ui.eco); DB.kset("ui", APP.ui); $("#oc_eco").classList.toggle("gold", APP.ui.eco); };
+  $("#oc_snd").onclick = () => { APP.ui.sound = !APP.ui.sound; Office.setSound(APP.ui.sound); DB.kset("ui", APP.ui); $("#oc_snd").innerHTML = (APP.ui.sound ? "🔊 " : "🔇 ") + t("sound"); $("#oc_snd").classList.toggle("gold", APP.ui.sound); };
+  $("#projSel").onchange = e => { APP.projectId = e.target.value || null; DB.kset("lastProject", APP.projectId); renderChat(); };
+  $("#newProjBtn").onclick = () => projectForm(null, p => { APP.projectId = p.id; DB.kset("lastProject", p.id); renderPage(); });
+  $("#fileInp").onchange = e => addAttachments([...e.target.files]);
+  $("#sendBtn").onclick = submitRequest;
+  $("#reqInput").onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) submitRequest(); };
+  const pane = $("#chatPane");
+  pane.addEventListener("dragover", e => { e.preventDefault(); pane.classList.add("drop-hi"); });
+  pane.addEventListener("dragleave", () => pane.classList.remove("drop-hi"));
+  pane.addEventListener("drop", e => { e.preventDefault(); pane.classList.remove("drop-hi"); addAttachments([...e.dataTransfer.files]); });
+  if (!can("user")) { $("#reqInput").disabled = true; $("#sendBtn").disabled = true; $("#reqInput").placeholder = t("viewOnly"); }
+  renderAttach(); renderChat(); renderProgress();
+}
+function showInfoCard(info) {
+  const host = $("#infoCard"); if (!host) return;
+  let html = "";
+  if (info.type === "char") {
+    const c = info.c, a = APP.agents.find(x => x.id === c.dept);
+    html = `<b style="color:var(--gold)">${esc(a && (c.head || c.boss || c.id === "sup") ? a.name : (LANG === "vi" ? c.vi : c.en))}</b><div class="small muted">${esc(a ? a.title + " · " + a.dept : (LANG === "vi" ? c.vi : c.en))}</div>
+      <div class="mt small"><b>${t("agentInfo")}:</b> ${esc(c.activity || t("idle"))}</div>
+      ${c.history.length ? `<div class="mt small"><b>${t("recent")}:</b><ul style="margin:4px 0;padding-left:18px">${c.history.map(h => `<li>${esc(h)}</li>`).join("")}</ul></div>` : ""}`;
+  } else {
+    const z = info.z, a = APP.agents.find(x => x.zone === z.id);
+    const people = Office.chars.filter(c => Math.floor(c.x) >= z.x && c.x < z.x + z.w && c.y >= z.y && c.y < z.y + z.d);
+    html = `<b style="color:var(--gold)">${esc(LANG === "vi" ? z.vi : z.en)}</b>${a ? `<div class="small muted">${esc(a.name)}</div><div class="small mt">${esc(a.jobs)}</div>` : ""}
+      <div class="small mt">${z.light > 0.3 ? "💡 " + t("running") : "🌙 " + t("idle")} · 👥 ${people.length}</div>`;
+  }
+  const x = Math.min(info.x + 12, $("#stage").clientWidth - 300), y = Math.min(info.y + 12, $("#stage").clientHeight - 220);
+  host.innerHTML = `<div class="card info-card" style="left:${x}px;top:${y}px"><button class="x" onclick="this.parentElement.remove()">✕</button>${html}</div>`;
+}
+async function addAttachments(files) {
+  if (!APP.projectId) return toast(t("needProject"), "warn");
+  for (const f of files) {
+    try {
+      const r = await Reader.read(f);
+      const doc = { id: uid("d"), projectId: APP.projectId, name: f.name, ext: r.ext, size: r.size, text: r.text, warn: r.warn, addedAt: Date.now(), addedBy: APP.user.username };
+      await DB.put("docs", doc);
+      APP.attachments.push(doc);
+      toast(`${t("readOk")}: ${f.name} (${r.text.length.toLocaleString()} ${t("chars")})${r.warn ? " — " + r.warn : ""}`, r.warn ? "warn" : "ok", 6000);
+    } catch (e) { toast(t("readFail") + ": " + f.name + " – " + e.message, "err"); }
+  }
+  touchProject(APP.projectId);
+  renderAttach();
+}
+function renderAttach() {
+  const el = $("#attachList"); if (!el) return;
+  el.innerHTML = APP.attachments.filter(d => d.projectId === APP.projectId).map(d => `<span class="chip">📄 ${esc(d.name)} <button onclick="APP.attachments=APP.attachments.filter(x=>x.id!=='${d.id}');renderAttach()">✕</button></span>`).join("");
+}
+async function submitRequest() {
+  const txt = $("#reqInput").value.trim();
+  if (!txt) return;
+  if (!can("user")) return toast(t("noPerm"), "err");
+  if (!APP.projectId) return toast(t("needProject"), "warn");
+  // trả lời câu hỏi bổ sung của Giám đốc AI
+  const asking = (await DB.all("tasks")).find(x => x.projectId === APP.projectId && x.status === "ASKING");
+  $("#reqInput").value = "";
+  if (asking) { Orch.answer(asking.id, txt); return; }
+  const task = await Orch.create(txt, APP.projectId, APP.attachments.filter(d => d.projectId === APP.projectId).map(d => d.id));
+  APP.attachments = APP.attachments.filter(d => d.projectId !== APP.projectId);
+  renderAttach();
+  Orch.enqueue(task.id);
+}
+async function renderChat() {
+  const el = $("#chatBody"); if (!el) return;
+  if (!APP.projectId) { el.innerHTML = `<div class="bubble sys">${t("welcomeChat")}</div><div class="bubble sys">⚠ ${t("needProject")}</div>`; return; }
+  const tasks = (await DB.all("tasks")).filter(x => x.projectId === APP.projectId).sort((a, b) => a.createdAt - b.createdAt).slice(-8);
+  let h = `<div class="bubble sys">${t("welcomeChat")}</div>`;
+  for (const tk of tasks) {
+    h += `<div class="bubble user"><div class="who">${esc(tk.createdByName || tk.createdBy)} · ${fmtTime(tk.createdAt)}</div>${esc(tk.request)}</div>`;
+    h += `<div class="bubble agent"><div class="who">🧑‍💼 ${esc(agentShort("director"))} · ${tk.code} ${stBadge(tk.status)}</div>${stepsHtml(tk)}`;
+    for (const l of (tk.log || []).filter(l => l.kind === "msg")) h += `<div class="small mt"><b>${esc(l.who)}:</b> ${esc(l.text)}</div>`;
+    if (tk.status === "ASKING" && tk.question) h += `<div class="msg info">❓ ${esc(tk.question)}<br><span class="small">${LANG === "vi" ? "Nhập câu trả lời vào ô bên dưới." : "Type your answer below."}</span></div>`;
+    if (tk.status === "ERROR") h += `<div class="msg err">⚠ ${esc(tk.error || "")}</div>`;
+    h += `<div class="row mt">`;
+    if (["AWAITING", "DONE", "REJECTED"].includes(tk.status) || tk.document) h += `<button class="btn sm primary" onclick="openTask('${tk.id}')">📄 ${t("viewResult")}</button>`;
+    if (Orch.isActive(tk) && can("user")) h += tk.status === "PAUSED" ? `<button class="btn sm" onclick="Orch.resume('${tk.id}')">▶ ${t("resume")}</button>` : `<button class="btn sm" onclick="Orch.pause('${tk.id}')">⏸ ${t("pause")}</button>`;
+    if (Orch.isActive(tk) && can("user")) h += `<button class="btn sm danger" onclick="Orch.cancel('${tk.id}')">✕ ${t("cancel")}</button>`;
+    if (tk.status === "ERROR" && can("user")) h += `<button class="btn sm gold" onclick="Orch.retry('${tk.id}')">↻ ${t("retry")}</button>`;
+    h += `</div>${tk.providers && tk.providers.length ? `<div class="small muted mt">${t("modelUsed")}: ${esc(tk.providers.join(", "))}</div>` : ""}</div>`;
+  }
+  el.innerHTML = h;
+  el.scrollTop = el.scrollHeight;
+}
+const STEP_ORDER = ["RECEIVED", "ANALYZING", "ASSIGNING", "WORKING", "QA", "SYNTH", "AWAITING", "DONE"];
+function stepsHtml(tk) {
+  const curIdx = STEP_ORDER.indexOf(tk.status === "PAUSED" ? tk.pausedAt : tk.status === "RETURNED" ? "WORKING" : tk.status === "ASKING" ? "ANALYZING" : tk.status === "REJECTED" ? "AWAITING" : tk.status === "ERROR" ? tk.errorAt : tk.status);
+  let h = `<ul class="steps">`;
+  STEP_ORDER.forEach((s, i) => {
+    let cls = i < curIdx || tk.status === "DONE" ? "done" : i === curIdx ? (tk.status === "ERROR" ? "fail" : "cur") : "";
+    let label = t("st_" + s);
+    if (s === "WORKING" && tk.subtasks) label += ": " + tk.subtasks.map(st => `${agentShort(st.dept)}${st.status === "done" ? " ✓" : st.status === "working" ? " …" : ""}`).join(", ");
+    if (s === "QA" && tk.returns) label += ` (${LANG === "vi" ? "trả lại" : "returned"} ${tk.returns}×)`;
+    h += `<li class="${cls}">${esc(label)}</li>`;
+  });
+  return h + "</ul>";
+}
+const PCT = { NEW: 2, RECEIVED: 8, ANALYZING: 18, ASSIGNING: 28, WORKING: 55, RETURNED: 50, QA: 78, SYNTH: 88, AWAITING: 95, DONE: 100, REJECTED: 95 };
+async function renderProgress() {
+  const el = $("#progress"); if (!el) return;
+  const tk = Orch.current ? await DB.get("tasks", Orch.current) : null;
+  if (!tk) { el.innerHTML = `<span>🌙 ${t("idleOffice")}</span><span class="muted small">${Orch.queue.length ? (LANG === "vi" ? "Hàng đợi: " : "Queue: ") + Orch.queue.length : ""}</span>`; return; }
+  const cur = tk.subtasks && tk.subtasks.find(s => s.status === "working");
+  const pct = tk.status === "WORKING" && tk.subtasks ? 30 + Math.round(45 * tk.subtasks.filter(s => s.status === "done").length / tk.subtasks.length) : (PCT[tk.status] ?? PCT[tk.pausedAt] ?? 0);
+  el.innerHTML = `<b>${tk.code}</b> ${stBadge(tk.status)} <span class="small">${cur ? "🏢 " + esc(agentShort(cur.dept)) : ""}</span><div class="pbar"><i style="width:${pct}%"></i></div><b>${pct}%</b><span class="muted small">${Orch.queue.length ? (LANG === "vi" ? "Chờ: " : "Queue: ") + Orch.queue.length : ""}</span>`;
+}
+function refreshTaskViews() { if (APP.page === "office") { renderChat(); renderProgress(); } else if (APP.page === "projects" && APP.sub) renderPage(); }
+
+// ================= BỘ ĐIỀU PHỐI AGENT =================
+const Orch = {
+  queue: [], current: null, ctl: {}, netWaiters: [],
+  isActive: tk => !["AWAITING", "DONE", "REJECTED", "ERROR", "ASKING", "NEW"].includes(tk.status) || Orch.queue.includes(tk.id),
+  async create(request, projectId, docIds) {
+    const d = new Date();
+    const all = await DB.all("tasks");
+    const code = `NV-${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}-${String(all.length + 1).padStart(3, "0")}`;
+    const tk = { id: uid("t"), code, projectId, request, docIds, status: "NEW", createdBy: APP.user.username, createdByName: APP.user.displayName, createdAt: Date.now(), updatedAt: Date.now(), log: [], providers: [], tokens: { in: 0, out: 0 }, returns: 0, versions: [], answers: [] };
+    await DB.put("tasks", tk); await audit("task_create", code + ": " + request);
+    touchProject(projectId);
+    refreshTaskViews();
+    return tk;
+  },
+  enqueue(id) { if (!this.queue.includes(id)) this.queue.push(id); this.pump(); refreshTaskViews(); },
+  async pump() {
+    if (this.current || !this.queue.length) return;
+    const id = this.queue.shift();
+    this.current = id;
+    try { await this.run(id); } catch (e) { console.error(e); }
+    this.current = null;
+    if (!this.queue.length && !Office.isBusy()) { /* văn phòng tự về trạng thái rảnh */ }
+    refreshTaskViews();
+    this.pump();
+  },
+  async save(tk, patch = {}) { Object.assign(tk, patch, { updatedAt: Date.now() }); await DB.put("tasks", tk); refreshTaskViews(); },
+  log(tk, who, text, kind = "msg") { tk.log.push({ ts: Date.now(), who, text, kind }); },
+  async gate(tk) {
+    const c = this.ctl[tk.id];
+    if (c && c.cancel) throw new Error("__cancel");
+    while (c && c.paused) { await sleep(400); if (c.cancel) throw new Error("__cancel"); }
+  },
+  async liveTask(id) { return this.live && this.live.id === id ? this.live : DB.get("tasks", id); },
+  async pause(id) { (this.ctl[id] = this.ctl[id] || {}).paused = true; const tk = await this.liveTask(id); await this.save(tk, { pausedAt: tk.status, status: "PAUSED" }); Office.emit("paused"); },
+  async resume(id) { const c = this.ctl[id]; if (c) c.paused = false; const tk = await this.liveTask(id); await this.save(tk, { status: tk.pausedAt || "WORKING" }); Office.emit("resumed"); },
+  async cancel(id) {
+    (this.ctl[id] = this.ctl[id] || {}).cancel = true;
+    if (this.ctl[id].abort) this.ctl[id].abort.abort();
+    this.queue = this.queue.filter(x => x !== id);
+    const tk = await this.liveTask(id);
+    await this.save(tk, { status: "ERROR", error: LANG === "vi" ? "Đã hủy theo yêu cầu người dùng." : "Cancelled by user.", errorAt: tk.status });
+  },
+  retry(id) { delete this.ctl[id]; this.enqueue(id); },
+  async answer(id, text) {
+    const tk = await DB.get("tasks", id);
+    tk.answers.push(text); this.log(tk, APP.user.displayName, text);
+    await this.save(tk, { status: "NEW", question: "" });
+    this.enqueue(id);
+  },
+  netBack() { this.netWaiters.splice(0).forEach(r => r()); },
+
+  // ---- Lấy ngữ cảnh tài liệu dự án (tìm theo từ khóa, không phân biệt dấu) ----
+  async context(tk, query, maxChars) {
+    const docs = (await DB.all("docs")).filter(d => d.projectId === tk.projectId && d.text);
+    if (!docs.length) return "";
+    const q = [...new Set(fold(query).split(/[^a-z0-9]+/).filter(w => w.length > 2))];
+    const chunks = [];
+    for (const d of docs) {
+      const prio = (tk.docIds || []).includes(d.id) ? 2 : 0;
+      for (let i = 0; i < d.text.length; i += 1500) {
+        const c = d.text.slice(i, i + 1600), f = fold(c);
+        let s = prio; for (const w of q) if (f.includes(w)) s += 1;
+        chunks.push({ s, c, name: d.name, i });
+      }
+    }
+    chunks.sort((a, b) => b.s - a.s || a.i - b.i);
+    let out = "", n = 0;
+    for (const ch of chunks) { if (n + ch.c.length > maxChars) break; out += `\n[Nguồn: ${ch.name}]\n${ch.c}\n`; n += ch.c.length; }
+    return out;
+  },
+  agent(id) { return APP.agents.find(a => a.id === id) || DEFAULT_AGENTS.find(a => a.id === id); },
+
+  // ---- Gọi AI có xử lý mất mạng ----
+  async ai(tk, agentId, user, maxTokens) {
+    const a = this.agent(agentId);
+    let prov = AI.route(a, { pii: tk.pii === "local", force: tk.force });
+    if (prov === "claude" && !navigator.onLine) {
+      const ch = await choice("📡 " + t("offline"), esc(t("netAsk")), [{ label: t("waitNet"), value: "wait" }, { label: t("useLocal"), value: "local", cls: "primary" }]);
+      if (ch === "local") { tk.force = "local"; prov = "local"; }
+      else { await new Promise(r => this.netWaiters.push(r)); }
+    }
+    if (prov === "sim") return { text: null, model: t("simulate"), sim: true };
+    const sys = COMMON_PROMPT(a, LANG);
+    let u = user;
+    if (tk.pii === "mask") u = PII.mask(u);
+    const ctl = new AbortController(); (this.ctl[tk.id] = this.ctl[tk.id] || {}).abort = ctl;
+    const r = await AI.call(prov, sys, u, maxTokens || (prov === "local" ? 2500 : 6000), ctl.signal);
+    tk.tokens.in += r.tin; tk.tokens.out += r.tout;
+    if (!tk.providers.includes(r.model)) tk.providers.push(r.model);
+    return r;
+  },
+
+  // ---- Chạy một nhiệm vụ qua máy trạng thái ----
+  async run(id) {
+    const tk = await DB.get("tasks", id);
+    this.live = tk;
+    this.ctl[id] = this.ctl[id] || {};
+    const vi = LANG === "vi";
+    const project = await DB.get("projects", tk.projectId);
+    const agentsList = APP.agents.filter(a => a.enabled && !["director", "qa", "archive"].includes(a.id));
+    try {
+      // KIỂM TRA DỮ LIỆU ĐỊNH DANH (trước khi gửi lên Claude)
+      if (!tk.pii) {
+        const sample = tk.request + "\n" + (await this.context(tk, tk.request, 30000));
+        const found = PII.scan(sample);
+        const prov = AI.route(this.agent("director"));
+        if (found.length && prov === "claude") {
+          const list = found.map(f => `<li><b>${esc(f.k)}</b> × ${f.n}</li>`).join("");
+          const auto = AI.cfg.mode === "auto" && AI.ollamaOk;
+          const ch = auto ? "local" : await choice("🛡 " + t("piiTitle"), `<p>${t("piiDesc")}</p><ul>${list}</ul>`, [{ label: t("cancel"), value: null }, { label: t("piiSend"), value: "send" }, ...(AI.ollamaOk ? [{ label: t("piiLocal"), value: "local" }] : []), { label: t("piiMask"), value: "mask", cls: "primary" }]);
+          if (!ch) { await this.save(tk, { status: "ERROR", error: vi ? "Đã hủy do có dữ liệu định danh." : "Cancelled (identifiers).", errorAt: "RECEIVED" }); return; }
+          tk.pii = ch; if (ch === "local") tk.force = "local";
+          if (auto) toast(vi ? "Phát hiện dữ liệu định danh → tự chuyển xử lý ngoại tuyến." : "Identifiers found → processing offline.", "warn", 6000);
+          await audit("pii", tk.code + ": " + ch + " (" + found.map(f => f.k).join(", ") + ")");
+        } else tk.pii = "none";
+      }
+      // TIẾP NHẬN
+      await this.save(tk, { status: "RECEIVED", startedAt: tk.startedAt || Date.now(), error: "" });
+      Office.emit("task_new", { id: tk.code });
+      this.log(tk, agentShort("director"), (vi ? "Đã tiếp nhận nhiệm vụ " : "Task received ") + tk.code, "sys");
+      await sleep(1800); await this.gate(tk);
+
+      // PHÂN TÍCH + PHÂN CÔNG
+      if (!tk.plan || tk.answers.length > (tk.planAnswers || 0)) {
+        await this.save(tk, { status: "ANALYZING" });
+        Office.emit("analyzing");
+        const ctx = await this.context(tk, tk.request, AI.route(this.agent("director")) === "local" ? 5000 : 14000);
+        const deptList = agentsList.map(a => `- ${a.id}: ${a.dept} — ${a.jobs}`).join("\n");
+        const u = `YÊU CẦU CỦA NGƯỜI DÙNG:\n${tk.request}\n\n${tk.answers.length ? "THÔNG TIN BỔ SUNG TỪ NGƯỜI DÙNG:\n" + tk.answers.join("\n") + "\n\n" : ""}DỰ ÁN: ${project ? project.name + " – " + (project.desc || "") + " – Đơn vị: " + (project.unit || "") : ""}\n\nTRÍCH TÀI LIỆU DỰ ÁN:\n${ctx || "(không có tài liệu)"}\n\nCÁC PHÒNG CÓ THỂ GIAO VIỆC:\n${deptList}\n\nHãy phân tích và lập kế hoạch. Trả về DUY NHẤT một JSON:\n{"analysis":"…","product_type":"…","missing_info":["…"],"ask_user":false,"question":"","subtasks":[{"dept":"<id phòng>","instruction":"<chỉ đạo cụ thể>"}]}\nQuy tắc: tối đa 5 việc con, sắp theo thứ tự thực hiện; chỉ đặt ask_user=true khi thiếu thông tin then chốt khiến không thể bắt đầu (thiếu số liệu thì KHÔNG hỏi mà để các phòng gắn nhãn [CHƯA ĐỦ DỮ LIỆU]).`;
+        const r = await this.ai(tk, "director", u, 1500);
+        await this.gate(tk);
+        let plan = r.sim ? SIM.plan(tk.request) : extractJson(r.text);
+        if (!plan || !Array.isArray(plan.subtasks)) plan = { ...SIM.plan(tk.request), analysis: (r.text || "").slice(0, 600) };
+        plan.subtasks = plan.subtasks.filter(s => this.agent(s.dept)).slice(0, 5);
+        if (!plan.subtasks.length) plan.subtasks = SIM.plan(tk.request).subtasks;
+        if (plan.ask_user && plan.question && tk.answers.length < 2) {
+          this.log(tk, agentShort("director"), plan.question);
+          await this.save(tk, { status: "ASKING", question: plan.question });
+          Office.emit("awaiting");
+          notify(`${tk.code}: ${plan.question}`, "warn", tk.id);
+          return;
+        }
+        tk.plan = plan; tk.planAnswers = tk.answers.length;
+        tk.subtasks = plan.subtasks.map(s => ({ dept: s.dept, instruction: s.instruction, status: "pending", output: "", note: "", rejects: 0 }));
+        this.log(tk, agentShort("director"), (vi ? "Phân tích: " : "Analysis: ") + (plan.analysis || ""));
+        if (plan.missing_info && plan.missing_info.length) this.log(tk, agentShort("director"), (vi ? "Thông tin còn thiếu: " : "Missing info: ") + plan.missing_info.join("; "));
+        await this.save(tk, { status: "ASSIGNING" });
+        // ước tính chi phí token
+        if (AI.route(this.agent("admin"), { force: tk.force }) === "claude") {
+          const est = Math.round((ctx.length + 4000) / 3 * (tk.subtasks.length + 2));
+          if (est > 40000) {
+            const ok = await choice("💰 " + t("costTitle"), esc(t("costDesc", { n: est.toLocaleString() })), [{ label: t("cancel"), value: false }, { label: "OK", value: true, cls: "primary" }]);
+            if (!ok) { await this.save(tk, { status: "ERROR", error: vi ? "Người dùng không đồng ý chi phí." : "Cost not approved.", errorAt: "ASSIGNING" }); return; }
+          }
+        }
+        Office.emit("assign", { depts: [...new Set(tk.subtasks.map(s => s.dept))] });
+        await sleep(2500 + tk.subtasks.length * 2200); await this.gate(tk);
+        if (tk.subtasks.length >= 3) { Office.emit("meeting", { depts: tk.subtasks.map(s => s.dept) }); await sleep(4000); }
+      }
+
+      // ĐANG XỬ LÝ + KIỂM SOÁT (trả lại tối đa 2 lần)
+      let qaFeedback = tk.feedback ? { dept: null, reason: tk.feedback } : null;
+      for (let round = 0; round < 4; round++) {
+        await this.save(tk, { status: "WORKING" });
+        for (let i = 0; i < tk.subtasks.length; i++) {
+          const st = tk.subtasks[i];
+          if (st.status === "done" && !(qaFeedback && (qaFeedback.dept === st.dept || !qaFeedback.dept))) continue;
+          await this.gate(tk);
+          st.status = "working"; await this.save(tk);
+          Office.emit("dept_start", { dept: st.dept });
+          await sleep(1200);
+          Office.emit("working", { dept: st.dept, text: st.instruction.slice(0, 80) });
+          const a = this.agent(st.dept);
+          const ctx = await this.context(tk, tk.request + " " + st.instruction, AI.route(a, { force: tk.force }) === "local" ? 4500 : 16000);
+          const prev = tk.subtasks.filter((s, j) => j !== i && s.output).map(s => `--- Kết quả của ${agentShort(s.dept)} ---\n${s.output.slice(0, 3000)}`).join("\n\n");
+          const u = `NHIỆM VỤ ${tk.code} — YÊU CẦU GỐC CỦA NGƯỜI DÙNG:\n${tk.request}\n${tk.answers.length ? "\nTHÔNG TIN BỔ SUNG: " + tk.answers.join(" | ") : ""}\n\nCHỈ ĐẠO CỦA GIÁM ĐỐC CHO ${a.dept.toUpperCase()}:\n${st.instruction}\n\nDỰ ÁN: ${project ? project.name + " – Đơn vị: " + (project.unit || "[CHƯA ĐỦ DỮ LIỆU]") : ""}\n\nTÀI LIỆU DỰ ÁN (chỉ được dùng nguồn này làm căn cứ):\n${ctx || "(Dự án chưa có tài liệu đầu vào)"}\n\n${prev ? "KẾT QUẢ CÁC PHÒNG KHÁC (để thống nhất):\n" + prev + "\n\n" : ""}${qaFeedback && (!qaFeedback.dept || qaFeedback.dept === st.dept) ? "YÊU CẦU SỬA (từ Phòng Kiểm soát/Người phê duyệt):\n" + qaFeedback.reason + "\nBản trước của bạn:\n" + (st.output || "").slice(0, 5000) + "\n\n" : ""}Hãy trình bày SẢN PHẨM hoàn chỉnh bằng Markdown (tiêu đề #, ##; bảng Markdown khi có số liệu). Sau sản phẩm, thêm mục "### GHI CHÚ CHO GIÁM ĐỐC" liệt kê vấn đề cần quyết định và thông tin cần xác minh.`;
+          const r = await this.ai(tk, st.dept, u);
+          await this.gate(tk);
+          if (r.sim) await sleep(2500);
+          const out = r.sim ? SIM.work(st.dept, tk.request) : r.text;
+          const k = out.search(/#{2,4}\s*GHI CHÚ CHO GIÁM ĐỐC|#{2,4}\s*NOTES FOR THE DIRECTOR/i);
+          st.output = k >= 0 ? out.slice(0, k).trim() : out.trim();
+          st.note = k >= 0 ? out.slice(k).replace(/^#+.*\n/, "").trim() : "";
+          st.status = "done"; st.provider = r.model;
+          this.log(tk, agentShort(st.dept), (vi ? "Đã hoàn thành phần việc" : "Completed") + (r.model ? " (" + r.model + ")" : ""), "sys");
+          await this.save(tk);
+          Office.emit("dept_done", { dept: st.dept });
+          const next = tk.subtasks[i + 1];
+          if (next && next.dept !== st.dept) { Office.emit("handoff", { from: st.dept, to: next.dept }); await sleep(2500); }
+          else if (!next) { Office.emit("handoff", { from: st.dept, to: "qa" }); await sleep(2000); }
+        }
+        qaFeedback = null; tk.feedback = "";
+        // KIỂM SOÁT
+        await this.gate(tk);
+        await this.save(tk, { status: "QA" });
+        Office.emit("qa", { from: tk.subtasks[tk.subtasks.length - 1].dept });
+        const drafts = tk.subtasks.map(s => `=== ${s.dept} (${agentShort(s.dept)}) ===\n${s.output}`).join("\n\n");
+        const qu = `YÊU CẦU GỐC: ${tk.request}\n\nCÁC BẢN NHÁP CẦN KIỂM TRA:\n${drafts.slice(0, 40000)}\n\nĐối chiếu danh sách kiểm tra. Trả về DUY NHẤT JSON:\n{"pass":true,"issues":[{"dept":"<id>","problem":"…"}],"return_to":null,"reason":"","unverified":["các thông tin cần xác minh / chưa đủ dữ liệu"]}\nChỉ đặt pass=false và return_to=<id phòng> khi có lỗi nghiêm trọng (sai yêu cầu, bịa căn cứ/số liệu, mâu thuẫn, sai phép tính). Thiếu dữ liệu đã được gắn nhãn thì KHÔNG coi là lỗi.`;
+        const qr = await this.ai(tk, "qa", qu, 1500);
+        await this.gate(tk);
+        if (qr.sim) await sleep(3000);
+        const qa = qr.sim ? { pass: true, issues: [], unverified: [vi ? "Các mục gắn nhãn [CHƯA ĐỦ DỮ LIỆU] / [CẦN XÁC MINH] trong bản nháp" : "Labelled items"] } : (extractJson(qr.text) || { pass: true, issues: [], unverified: [], raw: qr.text });
+        tk.qa = qa;
+        if (!qa.pass && qa.return_to && this.agent(qa.return_to) && tk.returns < 2 && tk.subtasks.some(s => s.dept === qa.return_to)) {
+          tk.returns++;
+          this.log(tk, agentShort("qa"), (vi ? "Trả lại " : "Returned to ") + agentShort(qa.return_to) + ": " + (qa.reason || ""));
+          await this.save(tk, { status: "RETURNED" });
+          Office.emit("qa_reject", { dept: qa.return_to, reason: qa.reason });
+          await sleep(3500);
+          qaFeedback = { dept: qa.return_to, reason: (qa.reason || "") + "\n" + (qa.issues || []).filter(x => x.dept === qa.return_to).map(x => "- " + x.problem).join("\n") };
+          continue;
+        }
+        if (!qa.pass && tk.returns >= 2) this.log(tk, agentShort("qa"), vi ? "Đã trả lại 2 lần — chuyển người dùng quyết định." : "Returned twice — escalated to user.");
+        else this.log(tk, agentShort("qa"), vi ? "Đạt yêu cầu kiểm soát." : "Passed quality check.", "sys");
+        Office.emit("qa_pass");
+        break;
+      }
+
+      // TỔNG HỢP
+      await this.save(tk, { status: "SYNTH" });
+      Office.emit("handoff", { from: "qa", to: "director" });
+      await sleep(1500);
+      tk.document = this.joinDocument(tk);
+      const notes = tk.subtasks.map(s => `- ${agentShort(s.dept)}: ${s.note || "(không có ghi chú)"}`).join("\n");
+      const su = `YÊU CẦU: ${tk.request}\nKẾ HOẠCH: ${tk.plan.analysis || ""}\nCÁC PHÒNG ĐÃ THỰC HIỆN:\n${tk.subtasks.map(s => "- " + agentShort(s.dept) + ": " + s.instruction).join("\n")}\nGHI CHÚ CÁC PHÒNG:\n${notes}\nKẾT QUẢ KIỂM SOÁT: ${JSON.stringify(tk.qa).slice(0, 3000)}\n\nViết BÁO CÁO KẾT QUẢ gửi người quản lý theo ĐÚNG 6 mục (tiêu đề ##):\n## 1. NHIỆM VỤ ĐÃ TIẾP NHẬN\n## 2. CÁC BƯỚC ĐÃ THỰC HIỆN\n## 3. KẾT QUẢ\n## 4. TỆP / NỘI DUNG ĐỀ XUẤT\n## 5. VẤN ĐỀ CẦN NGƯỜI QUẢN LÝ QUYẾT ĐỊNH\n## 6. THÔNG TIN CẦN XÁC MINH / CHƯA ĐỦ DỮ LIỆU\nNgắn gọn, không chép lại toàn văn sản phẩm.`;
+      const sr = await this.ai(tk, "director", su, 1800);
+      tk.report = sr.sim ? this.simReport(tk) : sr.text;
+      const medical = tk.subtasks.some(s => s.dept === "medical") || /chẩn đoán|điều trị|phác đồ|thuốc/i.test(tk.request);
+      if (medical && !tk.document.includes(t("disclaimer"))) tk.document += `\n\n*${t("disclaimer")}*`;
+      tk.versions.push({ ts: Date.now(), document: tk.document, note: (vi ? "Bản do AI soạn" : "AI draft") + (tk.returns ? ` (${tk.returns}× QA)` : ""), by: "AI" });
+      tk.processMs = Date.now() - tk.startedAt;
+      await this.save(tk, { status: "AWAITING" });
+      Office.emit("awaiting");
+      notify(t("taskDone", { id: tk.code }), "ok", tk.id);
+      toast(t("taskDone", { id: tk.code }), "ok", 7000);
+      if ("Notification" in window && Notification.permission === "granted" && document.hidden) new Notification(t("appName"), { body: t("taskDone", { id: tk.code }), icon: "assets/logo-128.png" });
+      await audit("task_ready", tk.code);
+      setTimeout(() => { if (!this.current) Office.emit("idle"); }, 12000);
+    } catch (e) {
+      if (e.message === "__cancel" || e.name === "AbortError") { Office.emit("idle"); return; }
+      console.error(e);
+      const at = tk.status;
+      await this.save(tk, { status: "ERROR", error: e.message, errorAt: at });
+      const sub = tk.subtasks && tk.subtasks.find(s => s.status === "working");
+      if (sub) sub.status = "pending";
+      await DB.put("tasks", tk);
+      Office.emit("error", { dept: sub && sub.dept, msg: e.message });
+      notify(`${tk.code}: ${e.message}`, "err", tk.id);
+      toast(`${tk.code}: ${e.message}`, "err", 9000);
+      setTimeout(() => { if (!this.current) Office.emit("idle"); }, 8000);
+    }
+  },
+  joinDocument(tk) {
+    // sắp phòng Hành chính lên đầu (văn bản chính), các phụ lục theo sau
+    const order = ["admin", "medical", "training", "analyst", "media"];
+    const subs = [...tk.subtasks].sort((a, b) => (order.indexOf(a.dept) + 99) % 99 - (order.indexOf(b.dept) + 99) % 99);
+    return subs.map((s, i) => (i === 0 ? "" : `\n\n---\n\n# ${LANG === "vi" ? "PHỤ LỤC " + i : "APPENDIX " + i}: ${agentShort(s.dept).toUpperCase()}\n\n`) + s.output.replace(/^>\s*\[(CHẾ ĐỘ MÔ PHỎNG|SIMULATION)[^\n]*\n+/, "")).join("");
+  },
+  simReport(tk) {
+    const vi = LANG === "vi";
+    return vi ? `> [CHẾ ĐỘ MÔ PHỎNG — chưa kết nối AI]\n\n## 1. NHIỆM VỤ ĐÃ TIẾP NHẬN\n${tk.code}: ${tk.request}\n\n## 2. CÁC BƯỚC ĐÃ THỰC HIỆN\n${tk.subtasks.map(s => "- " + agentShort(s.dept) + ": " + s.instruction).join("\n")}\n- Phòng Kiểm soát rà soát.\n\n## 3. KẾT QUẢ\nĐã có bản nháp tổng hợp (xem tab Văn bản).\n\n## 4. TỆP / NỘI DUNG ĐỀ XUẤT\n- Văn bản Word, bảng Excel, slide PowerPoint (xuất sau khi phê duyệt).\n\n## 5. VẤN ĐỀ CẦN NGƯỜI QUẢN LÝ QUYẾT ĐỊNH\n- Thời gian, địa điểm, kinh phí cụ thể.\n\n## 6. THÔNG TIN CẦN XÁC MINH / CHƯA ĐỦ DỮ LIỆU\n- Các mục gắn nhãn [CHƯA ĐỦ DỮ LIỆU] và [CẦN XÁC MINH] trong văn bản.`
+      : `> [SIMULATION MODE]\n\n## 1. TASK RECEIVED\n${tk.code}: ${tk.request}\n\n## 2. STEPS\n${tk.subtasks.map(s => "- " + agentShort(s.dept)).join("\n")}\n\n## 3. RESULT\nDraft ready.\n\n## 4. FILES\nWord/Excel/PowerPoint.\n\n## 5. DECISIONS NEEDED\n- Dates, venue, budget.\n\n## 6. TO VERIFY\n- Labelled items.`;
+  },
+  async approve(id) {
+    if (!can("approver")) return toast(t("noPerm"), "err");
+    const tk = await DB.get("tasks", id);
+    tk.approvedBy = APP.user.displayName; tk.approvedAt = Date.now();
+    await this.save(tk, { status: "DONE" });
+    Office.emit("dept_start", { dept: "archive" });
+    setTimeout(() => Office.emit("done"), 1800);
+    await audit("approve", tk.code);
+    toast((LANG === "vi" ? "Đã phê duyệt " : "Approved ") + tk.code, "ok");
+  },
+  async reject(id, reason) {
+    if (!can("approver")) return toast(t("noPerm"), "err");
+    const tk = await DB.get("tasks", id);
+    tk.feedback = reason; this.log(tk, APP.user.displayName, (LANG === "vi" ? "Yêu cầu sửa: " : "Changes requested: ") + reason);
+    await this.save(tk, { status: "REJECTED" });
+    await audit("reject", tk.code + ": " + reason);
+    tk.subtasks.forEach(s => s.status = "pending");
+    await this.save(tk);
+    this.enqueue(id);
+  },
+};
+
+// ================= XEM KẾT QUẢ / PHÊ DUYỆT / XUẤT =================
+async function openTask(id) {
+  const tk = await DB.get("tasks", id); if (!tk) return;
+  const project = await DB.get("projects", tk.projectId);
+  const tabs = [["doc", LANG === "vi" ? "📄 Văn bản tổng hợp" : "📄 Combined document"], ["report", LANG === "vi" ? "🧾 Báo cáo 6 mục" : "🧾 6-part report"], ...(tk.subtasks || []).map((s, i) => ["s" + i, "🏢 " + agentShort(s.dept)]), ["ver", "🕘 " + t("versions")]];
+  const approved = tk.status === "DONE";
+  const m = modal(`<div class="row"><h3 style="margin:0">${tk.code}</h3>${stBadge(tk.status)}<span class="muted small">${esc(project ? project.name : "")}</span><button class="btn sm right" data-close>✕</button></div>
+    <p class="small"><b>${LANG === "vi" ? "Yêu cầu" : "Request"}:</b> ${esc(tk.request)}</p>
+    <div class="tabs" id="rtabs">${tabs.map(([k, l], i) => `<button data-k="${k}" class="${i === 0 ? "on" : ""}">${esc(l)}</button>`).join("")}</div>
+    <div id="rview"></div>
+    <div class="card mt" style="padding:12px">
+      <div class="row"><b>⬇ ${LANG === "vi" ? "Xuất tài liệu" : "Export"}:</b>
+        <button class="btn sm" data-x="docx">📝 ${t("exportWord")}</button><button class="btn sm" data-x="xlsx">📊 ${t("exportExcel")}</button>
+        <button class="btn sm" data-x="pptx">📽 ${t("exportPpt")}</button><button class="btn sm" data-x="pdf">🖨 ${t("exportPdf")}</button>
+        <button class="btn sm" data-x="md">MD</button><button class="btn sm" data-x="txt">TXT</button></div>
+      <label class="row small mt"><input type="checkbox" id="adminForm" checked> ${t("adminForm")}</label>
+      ${approved ? "" : `<div class="small" style="color:var(--amber)">⚠ ${t("draftOnly")}</div>`}
+    </div>
+    <div class="actions">
+      ${can("user") ? `<button class="btn" id="editBtn">✏️ ${t("edit")}</button>` : ""}
+      ${can("approver") && tk.status === "AWAITING" ? `<button class="btn danger" id="rejBtn">↩ ${t("reject")}</button><button class="btn gold" id="appBtn">✔ ${t("approve")}</button>` : ""}
+    </div>`, { wide: true });
+  let curKey = "doc";
+  const contentOf = k => k === "doc" ? tk.document || "" : k === "report" ? tk.report || "" : k.startsWith("s") ? (tk.subtasks[+k.slice(1)] || {}).output || "" : tk.document || "";
+  const show = k => {
+    curKey = k;
+    $$("#rtabs button", m.el).forEach(b => b.classList.toggle("on", b.dataset.k === k));
+    if (k === "ver") {
+      $("#rview", m.el).innerHTML = `<table class="tbl"><tr><th>#</th><th>${t("time")}</th><th>${LANG === "vi" ? "Ghi chú" : "Note"}</th><th></th></tr>${tk.versions.map((v, i) => `<tr><td>${i + 1}</td><td>${fmtTime(v.ts)}</td><td>${esc(v.note)} · ${esc(v.by || "")}</td><td class="row"><button class="btn sm" data-vv="${i}">${t("open")}</button>${i > 0 ? `<button class="btn sm" data-vc="${i}">${t("compare")}</button>` : ""}${can("user") ? `<button class="btn sm" data-vr="${i}">${t("restore")}</button>` : ""}</td></tr>`).join("")}</table><div id="verView" class="mt"></div>`;
+      $$("[data-vv]", m.el).forEach(b => b.onclick = () => $("#verView", m.el).innerHTML = `<div class="doc-view">${mdToHtml(tk.versions[+b.dataset.vv].document)}</div>`);
+      $$("[data-vc]", m.el).forEach(b => b.onclick = () => { const i = +b.dataset.vc; $("#verView", m.el).innerHTML = `<div class="doc-view diff">${lineDiff(tk.versions[i - 1].document, tk.versions[i].document)}</div>`; });
+      $$("[data-vr]", m.el).forEach(b => b.onclick = async () => { const v = tk.versions[+b.dataset.vr]; tk.document = v.document; tk.versions.push({ ts: Date.now(), document: v.document, note: (LANG === "vi" ? "Khôi phục bản " : "Restored v") + (+b.dataset.vr + 1), by: APP.user.displayName }); await Orch.save(tk); await audit("restore_version", tk.code); toast(t("saved"), "ok"); show("ver"); });
+      return;
+    }
+    $("#rview", m.el).innerHTML = `<div class="doc-view">${mdToHtml(contentOf(k)) || `<p class="muted">—</p>`}</div>`;
+  };
+  $$("#rtabs button", m.el).forEach(b => b.onclick = () => show(b.dataset.k));
+  show("doc");
+  $$("[data-x]", m.el).forEach(b => b.onclick = () => exportTask(tk, project, b.dataset.x, curKey === "ver" ? "doc" : curKey, $("#adminForm", m.el).checked));
+  const eb = $("#editBtn", m.el);
+  if (eb) eb.onclick = () => {
+    const key = curKey === "ver" || curKey === "report" ? "doc" : curKey;
+    $("#rview", m.el).innerHTML = `<textarea class="inp" id="edTxt" style="min-height:50vh;font-family:Consolas,monospace">${esc(contentOf(key))}</textarea><div class="row mt"><button class="btn primary" id="edSave">💾 ${t("save")}</button></div>`;
+    $("#edSave", m.el).onclick = async () => {
+      const v = $("#edTxt", m.el).value;
+      if (key === "doc") tk.document = v; else { tk.subtasks[+key.slice(1)].output = v; tk.document = Orch.joinDocument(tk); }
+      tk.versions.push({ ts: Date.now(), document: tk.document, note: LANG === "vi" ? "Chỉnh sửa thủ công" : "Manual edit", by: APP.user.displayName });
+      await Orch.save(tk); await audit("edit", tk.code); toast(t("saved"), "ok"); show(key);
+    };
+  };
+  const ab = $("#appBtn", m.el); if (ab) ab.onclick = async () => { await Orch.approve(tk.id); m.close(); };
+  const rb = $("#rejBtn", m.el); if (rb) rb.onclick = () => {
+    const m2 = modal(`<h3>${t("reject")}</h3><label class="f">${t("rejectReason")}</label><textarea class="inp" id="rjTxt"></textarea><div class="actions"><button class="btn" data-close>${t("cancel")}</button><button class="btn primary" id="rjGo">${t("send")}</button></div>`);
+    $("#rjGo", m2.el).onclick = async () => { const r = $("#rjTxt", m2.el).value.trim(); if (!r) return; m2.close(); m.close(); await Orch.reject(tk.id, r); if (APP.page !== "office") go("office"); };
+  };
+}
+function lineDiff(a, b) {
+  const A = a.split("\n"), B = b.split("\n");
+  const n = A.length, m = B.length, dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  let i = 0, j = 0, out = "";
+  while (i < n || j < m) {
+    if (i < n && j < m && A[i] === B[j]) { out += esc(A[i]) + "\n"; i++; j++; }
+    else if (j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j])) { out += `<span class="a">+ ${esc(B[j])}</span>`; j++; }
+    else { out += `<span class="d">- ${esc(A[i])}</span>`; i++; }
+  }
+  return out;
+}
+async function exportTask(tk, project, kind, key, adminForm) {
+  if (!can("user")) return toast(t("noPerm"), "err");
+  let md = key === "report" ? tk.report : key.startsWith("s") ? tk.subtasks[+key.slice(1)].output : tk.document;
+  if (kind === "pptx" && key === "doc") { const me = (tk.subtasks || []).find(s => s.dept === "media"); if (me) md = me.output; }
+  if (kind === "xlsx" && key === "doc") { const an = (tk.subtasks || []).find(s => s.dept === "analyst"); if (an && /\|/.test(an.output)) md = an.output; }
+  const draft = tk.status !== "DONE";
+  const title = (project ? project.name : tk.code);
+  const meta = { title, author: APP.user.displayName, company: (project && project.unit) || APP.user.unit || "", adminForm: adminForm && kind !== "pptx" && kind !== "xlsx" && key !== "report", draft, docCode: /tờ trình/i.test(tk.request) ? "TTr" : /báo cáo/i.test(tk.request) ? "BC" : /thông báo/i.test(tk.request) ? "TB" : "KH" };
+  const base = safeName(title) + "-" + tk.code + (draft ? "-NHAP" : "");
+  if (kind === "docx") downloadBlob(Exporter.docx(md, meta), base + ".docx");
+  else if (kind === "xlsx") downloadBlob(Exporter.xlsx(md, meta), base + ".xlsx");
+  else if (kind === "pptx") downloadBlob(Exporter.pptx(md, meta), base + ".pptx");
+  else if (kind === "pdf") { if (!Exporter.pdf(md, meta)) return toast("Popup?", "err"); }
+  else if (kind === "md") downloadBlob(new Blob([md], { type: "text/markdown" }), base + ".md");
+  else downloadBlob(new Blob([md.replace(/\*\*/g, "")], { type: "text/plain" }), base + ".txt");
+  if (project) { project.outputs = project.outputs || []; project.outputs.unshift({ ts: Date.now(), name: base + "." + (kind === "pdf" ? "pdf" : kind), taskId: tk.id, draft, by: APP.user.displayName }); project.updatedAt = Date.now(); await DB.put("projects", project); }
+  await audit("export", base + "." + kind);
+}
+
+// ================= DỰ ÁN =================
+async function touchProject(id) { const p = await DB.get("projects", id); if (p) { p.updatedAt = Date.now(); await DB.put("projects", p); } }
+function projectForm(p, done) {
+  if (!can("user")) return toast(t("noPerm"), "err");
+  const m = modal(`<h3>${p ? t("edit") : t("newProject")}</h3>
+    <label class="f">${t("pName")} *</label><input class="inp" id="pf_name" value="${esc(p?.name || "")}">
+    <label class="f">${t("pDesc")}</label><textarea class="inp" id="pf_desc">${esc(p?.desc || "")}</textarea>
+    <div class="row"><div class="grow"><label class="f">${t("pUnit")}</label><input class="inp" id="pf_unit" value="${esc(p?.unit || APP.user.unit || "")}"></div>
+    <div class="grow"><label class="f">${t("pOwner")}</label><input class="inp" id="pf_owner" value="${esc(p?.owner || APP.user.displayName)}"></div>
+    <div><label class="f">${t("pDeadline")}</label><input class="inp" type="date" id="pf_dl" value="${esc(p?.deadline || "")}"></div></div>
+    <div class="actions"><button class="btn" data-close>${t("cancel")}</button><button class="btn primary" id="pf_go">💾 ${t("save")}</button></div>`);
+  $("#pf_go", m.el).onclick = async () => {
+    const name = $("#pf_name", m.el).value.trim(); if (!name) return;
+    const np = { ...(p || { id: uid("p"), createdAt: Date.now(), createdBy: APP.user.username, outputs: [] }), name, desc: $("#pf_desc", m.el).value, unit: $("#pf_unit", m.el).value, owner: $("#pf_owner", m.el).value, deadline: $("#pf_dl", m.el).value, updatedAt: Date.now() };
+    await DB.put("projects", np); await audit(p ? "project_edit" : "project_create", name);
+    m.close(); toast(t("saved"), "ok"); done && done(np);
+  };
+}
+async function pgProjects(el) {
+  if (APP.sub && APP.sub.startsWith("p")) return projectDetail(el, APP.sub);
+  const ps = (await DB.all("projects")).sort((a, b) => b.updatedAt - a.updatedAt);
+  const tasks = await DB.all("tasks"), docs = await DB.all("docs");
+  el.innerHTML = `<div class="page-title"><h2>📁 ${t("projects")}</h2><span class="grow"></span>
+    <label class="btn">📥 ${t("importP")}<input type="file" hidden accept=".aiop" id="impP"></label>
+    <button class="btn primary" id="npBtn">＋ ${t("newProject")}</button></div>
+    ${ps.length ? `<div class="grid">${ps.map(p => {
+      const ts = tasks.filter(x => x.projectId === p.id), over = p.deadline && new Date(p.deadline) < new Date() && ts.some(x => x.status !== "DONE");
+      return `<div class="card"><h3 style="color:var(--gold)">${esc(p.name)}</h3><div class="small muted">${esc(p.unit || "")} · ${esc(p.owner || "")}</div><p class="small">${esc((p.desc || "").slice(0, 140))}</p>
+      <div class="small">📄 ${docs.filter(d => d.projectId === p.id).length} · 🧾 ${ts.length} ${p.deadline ? `· ⏰ <span style="color:${over ? "var(--red)" : "inherit"}">${esc(p.deadline)}</span>` : ""}</div>
+      <div class="row mt"><button class="btn sm primary" onclick="go('projects','${p.id}')">${t("open")}</button><button class="btn sm" onclick="APP.projectId='${p.id}';DB.kset('lastProject','${p.id}');go('office')">🏢 ${t("office")}</button></div></div>`;
+    }).join("")}</div>` : `<div class="card center muted">${t("noProjects")}</div>`}`;
+  $("#npBtn").onclick = () => projectForm(null, p => go("projects", p.id));
+  $("#impP").onchange = e => importProject(e.target.files[0]);
+}
+async function projectDetail(el, id) {
+  const p = await DB.get("projects", id); if (!p) return go("projects");
+  const docs = (await DB.all("docs")).filter(d => d.projectId === id).sort((a, b) => b.addedAt - a.addedAt);
+  const tasks = (await DB.all("tasks")).filter(x => x.projectId === id).sort((a, b) => b.createdAt - a.createdAt);
+  el.innerHTML = `<div class="page-title"><button class="btn sm" onclick="go('projects')">‹</button><h2>${esc(p.name)}</h2><span class="grow"></span>
+    <button class="btn" id="pdEdit">✏️ ${t("edit")}</button><button class="btn" id="pdExp">📤 ${t("exportP")}</button>
+    <button class="btn primary" onclick="APP.projectId='${p.id}';DB.kset('lastProject','${p.id}');go('office')">🏢 ${t("office")}</button>
+    ${can("admin") || p.createdBy === APP.user.username ? `<button class="btn danger" id="pdDel">🗑</button>` : ""}</div>
+    <div class="card"><div class="small muted">${esc(p.unit || "")} · ${t("pOwner")}: ${esc(p.owner || "")} · ${t("pDeadline")}: ${esc(p.deadline || "—")} · ${t("autosaved")} ${fmtTime(p.updatedAt)}</div><p>${esc(p.desc || "")}</p></div>
+    <div class="grid mt" style="grid-template-columns:1fr 1fr">
+      <div class="card"><div class="row"><h3 style="margin:0">📥 ${t("docs")} (inputs/)</h3><span class="grow"></span>
+        <label class="btn sm">＋ ${t("addDocs")}<input type="file" hidden multiple id="pdFiles" accept=".docx,.pdf,.xlsx,.pptx,.txt,.md,.csv,.doc,.xls,.png,.jpg,.jpeg"></label><button class="btn sm" id="pdPaste">📋 ${t("pasteText")}</button></div>
+        <table class="tbl mt">${docs.map(d => `<tr><td>📄 ${esc(d.name)}<div class="small muted">${(d.text || "").length.toLocaleString()} ${t("chars")} · ${fmtTime(d.addedAt)}${d.warn ? ` · <span style="color:var(--amber)">${esc(d.warn)}</span>` : ""}</div></td><td class="row"><button class="btn sm" data-dv="${d.id}">👁</button>${can("user") ? `<button class="btn sm danger" data-dd="${d.id}">✕</button>` : ""}</td></tr>`).join("") || `<tr><td class="muted">—</td></tr>`}</table></div>
+      <div class="card"><h3>🧾 ${t("tasks")}</h3><table class="tbl">${tasks.map(x => `<tr><td><b>${x.code}</b> ${stBadge(x.status)}<div class="small">${esc(x.request.slice(0, 120))}</div><div class="small muted">${fmtTime(x.createdAt)} · ${esc(x.createdByName || "")}</div></td><td><button class="btn sm" onclick="openTask('${x.id}')">${t("open")}</button></td></tr>`).join("") || `<tr><td class="muted">—</td></tr>`}</table>
+      <h3 class="mt">📤 ${t("outputs")} (outputs/)</h3><table class="tbl">${(p.outputs || []).slice(0, 20).map(o => `<tr><td>${esc(o.name)} ${o.draft ? '<span class="badge b-wait">NHÁP</span>' : ""}</td><td class="small muted">${fmtTime(o.ts)} · ${esc(o.by || "")}</td></tr>`).join("") || `<tr><td class="muted">—</td></tr>`}</table></div>
+    </div>`;
+  $("#pdEdit").onclick = () => projectForm(p, () => renderPage());
+  $("#pdExp").onclick = () => exportProject(id);
+  const del = $("#pdDel"); if (del) del.onclick = async () => { if (!(await confirmDlg(t("confirmDel")))) return; for (const d of docs) await DB.del("docs", d.id); for (const x of tasks) await DB.del("tasks", x.id); await DB.del("projects", id); await audit("project_delete", p.name); go("projects"); };
+  $("#pdFiles").onchange = async e => { APP.projectId = id; await addAttachments([...e.target.files]); APP.attachments = []; renderPage(); };
+  $("#pdPaste").onclick = () => {
+    const m = modal(`<h3>${t("pasteText")}</h3><label class="f">Tên</label><input class="inp" id="ptName" value="Văn bản dán ${new Date().toLocaleDateString("vi-VN")}"><label class="f">Nội dung</label><textarea class="inp" id="ptTxt" style="min-height:40vh"></textarea><div class="actions"><button class="btn" data-close>${t("cancel")}</button><button class="btn primary" id="ptGo">${t("save")}</button></div>`);
+    $("#ptGo", m.el).onclick = async () => { const tx = $("#ptTxt", m.el).value.trim(); if (!tx) return; await DB.put("docs", { id: uid("d"), projectId: id, name: $("#ptName", m.el).value || "text.txt", ext: "txt", size: tx.length, text: tx, addedAt: Date.now(), addedBy: APP.user.username }); m.close(); touchProject(id); renderPage(); };
+  };
+  $$("[data-dv]").forEach(b => b.onclick = async () => { const d = await DB.get("docs", b.dataset.dv); modal(`<h3>📄 ${esc(d.name)}</h3><div class="doc-view result">${esc(d.text || d.warn || "")}</div><div class="actions"><button class="btn" data-close>${t("close")}</button></div>`, { wide: true }); });
+  $$("[data-dd]").forEach(b => b.onclick = async () => { if (await confirmDlg(t("confirmDel"))) { await DB.del("docs", b.dataset.dd); renderPage(); } });
+}
+async function exportProject(id) {
+  const p = await DB.get("projects", id);
+  const docs = (await DB.all("docs")).filter(d => d.projectId === id);
+  const tasks = (await DB.all("tasks")).filter(x => x.projectId === id);
+  const pkg = { format: "aiop", version: 1, exportedAt: Date.now(), exportedBy: APP.user.displayName, "project.json": p, inputs: docs, drafts: tasks, "history.log": tasks.flatMap(x => x.log.map(l => `${new Date(l.ts).toISOString()} [${x.code}] ${l.who}: ${l.text}`)) };
+  downloadBlob(await gzipJson(pkg), safeName(p.name) + ".aiop");
+  await audit("project_export", p.name);
+}
+async function importProject(file) {
+  if (!file) return;
+  try {
+    const pkg = await gunzipJson(file);
+    if (pkg.format !== "aiop") throw new Error("format");
+    const p = pkg["project.json"];
+    const exists = await DB.get("projects", p.id);
+    if (exists) p.id = uid("p");
+    const map = {};
+    await DB.put("projects", { ...p, updatedAt: Date.now() });
+    for (const d of pkg.inputs || []) { const nid = uid("d"); map[d.id] = nid; await DB.put("docs", { ...d, id: nid, projectId: p.id }); }
+    for (const x of pkg.drafts || []) await DB.put("tasks", { ...x, id: uid("t"), projectId: p.id, docIds: (x.docIds || []).map(i => map[i] || i), status: ["AWAITING", "DONE", "REJECTED", "ERROR"].includes(x.status) ? x.status : "ERROR" });
+    await audit("project_import", p.name);
+    toast(t("saved") + " " + p.name, "ok"); go("projects", p.id);
+  } catch (e) { toast(t("readFail") + ": " + e.message, "err"); }
+}
+
+// ================= BẢNG ĐIỀU HÀNH =================
+async function pgDashboard(el) {
+  const tasks = await DB.all("tasks"), projects = await DB.all("projects");
+  const by = {}; for (const x of tasks) by[x.status] = (by[x.status] || 0) + 1;
+  const dept = {}; for (const x of tasks) for (const s of x.subtasks || []) { dept[s.dept] = dept[s.dept] || { n: 0, done: 0 }; dept[s.dept].n++; if (s.status === "done") dept[s.dept].done++; }
+  const done = tasks.filter(x => x.processMs);
+  const avg = done.length ? done.reduce((a, b) => a + b.processMs, 0) / done.length : 0;
+  const overdue = projects.filter(p => p.deadline && new Date(p.deadline + "T23:59") < new Date() && tasks.some(x => x.projectId === p.id && x.status !== "DONE"));
+  const tok = tasks.reduce((a, b) => a + (b.tokens?.in || 0) + (b.tokens?.out || 0), 0);
+  const u = await AI.usage();
+  const max = Math.max(1, ...Object.values(by)), dmax = Math.max(1, ...Object.values(dept).map(d => d.n));
+  el.innerHTML = `<div class="page-title"><h2>📊 ${t("dashboard")}</h2></div>
+    <div class="grid">
+      <div class="card stat"><div class="n">${tasks.length}</div><div class="l">${t("total")}</div></div>
+      <div class="card stat"><div class="n" style="color:var(--gold)">${by.AWAITING || 0}</div><div class="l">${t("st_AWAITING")}</div></div>
+      <div class="card stat"><div class="n" style="color:var(--green)">${by.DONE || 0}</div><div class="l">${t("st_DONE")}</div></div>
+      <div class="card stat"><div class="n" style="color:var(--red)">${overdue.length}</div><div class="l">${t("overdue")} (${t("projects")})</div></div>
+      <div class="card stat"><div class="n">${avg ? (avg / 60000).toFixed(1) + "′" : "—"}</div><div class="l">${t("avgTime")}</div></div>
+      <div class="card stat"><div class="n">${(u.in + u.out).toLocaleString()}</div><div class="l">${t("tokens")} (${new Date().toISOString().slice(0, 7)}) / ${Number(AI.cfg.tokenLimit || 0).toLocaleString()}</div><div class="pbar mt"><i style="width:${Math.min(100, (u.in + u.out) / (AI.cfg.tokenLimit || 1) * 100)}%"></i></div></div>
+    </div>
+    <div class="grid mt" style="grid-template-columns:1fr 1fr">
+      <div class="card bars"><h3>${t("byStatus")}</h3>${Object.entries(by).map(([k, v]) => `<div class="b"><span>${t("st_" + k)}</span><div class="t"><i style="width:${v / max * 100}%"></i></div><b>${v}</b></div>`).join("") || '<p class="muted">—</p>'}</div>
+      <div class="card bars"><h3>${t("byDept")}</h3>${Object.entries(dept).map(([k, v]) => `<div class="b"><span>${esc(agentShort(k))}</span><div class="t"><i style="width:${v.n / dmax * 100}%"></i></div><b>${v.done}/${v.n}</b></div>`).join("") || '<p class="muted">—</p>'}</div>
+    </div>
+    <div class="card mt"><h3>⏰ ${t("overdue")}</h3>${overdue.map(p => `<div>• <a href="#" onclick="go('projects','${p.id}');return false">${esc(p.name)}</a> — ${esc(p.deadline)}</div>`).join("") || '<p class="muted">—</p>'}
+    <p class="small muted mt">${LANG === "vi" ? "Tổng token theo nhiệm vụ" : "Tokens across tasks"}: ${tok.toLocaleString()}</p></div>`;
+}
+
+// ================= KHO DỮ LIỆU =================
+async function pgArchive(el) {
+  const projects = await DB.all("projects");
+  el.innerHTML = `<div class="page-title"><h2>🗄️ ${t("archive")}</h2></div>
+    <div class="card"><div class="row"><input class="inp grow" id="arQ" placeholder="${esc(t("searchPh"))}" style="flex:3">
+      <select class="inp" id="arP" style="flex:1"><option value="">${t("project")}: ${t("all")}</option>${projects.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select>
+      <select class="inp" id="arD" style="flex:1"><option value="">${t("dept")}: ${t("all")}</option>${APP.agents.map(a => `<option value="${a.id}">${esc(a.short)}</option>`).join("")}</select>
+      <select class="inp" id="arS" style="flex:1"><option value="">${t("status")}: ${t("all")}</option>${["AWAITING", "DONE", "REJECTED", "ERROR"].map(s => `<option value="${s}">${t("st_" + s)}</option>`).join("")}</select>
+      <input class="inp" type="date" id="arF" style="flex:1" title="${t("time")}"></div></div>
+    <div id="arRes" class="mt"></div>`;
+  const run = async () => {
+    const q = fold($("#arQ").value).split(/\s+/).filter(Boolean);
+    const P = $("#arP").value, D = $("#arD").value, S = $("#arS").value, Fd = $("#arF").value ? new Date($("#arF").value).getTime() : 0;
+    const tasks = await DB.all("tasks"), docs = await DB.all("docs");
+    const pn = id => (projects.find(p => p.id === id) || {}).name || "";
+    const res = [];
+    const score = (txt) => { if (!q.length) return 1; const f = fold(txt); let s = 0; for (const w of q) { const c = f.split(w).length - 1; if (!c) return 0; s += c; } return s; };
+    const snip = txt => { const f = fold(txt); const i = q.length ? f.indexOf(q[0]) : 0; return esc(txt.slice(Math.max(0, i - 80), i + 200)); };
+    for (const x of tasks) {
+      if ((P && x.projectId !== P) || (S && x.status !== S) || (D && !(x.subtasks || []).some(s => s.dept === D)) || x.createdAt < Fd) continue;
+      const txt = x.request + "\n" + (x.document || "") + "\n" + (x.report || "");
+      const s = score(txt); if (s) res.push({ s, h: `<tr><td>🧾 <b>${x.code}</b> ${stBadge(x.status)}<div class="small">${esc(x.request)}</div><div class="small muted">${snip(txt)}…</div></td><td class="small muted">${esc(pn(x.projectId))}<br>${fmtTime(x.createdAt)}<br>${esc(x.createdByName || "")}</td><td><button class="btn sm" onclick="openTask('${x.id}')">${t("open")}</button></td></tr>` });
+    }
+    if (!D && !S) for (const d of docs) {
+      if ((P && d.projectId !== P) || d.addedAt < Fd) continue;
+      const s = score(d.name + "\n" + (d.text || "")); if (s) res.push({ s, h: `<tr><td>📄 <b>${esc(d.name)}</b><div class="small muted">${snip(d.text || "")}…</div></td><td class="small muted">${esc(pn(d.projectId))}<br>${fmtTime(d.addedAt)}</td><td><button class="btn sm" onclick="go('projects','${d.projectId}')">${t("open")}</button></td></tr>` });
+    }
+    res.sort((a, b) => b.s - a.s);
+    $("#arRes").innerHTML = `<div class="card"><div class="small muted">${res.length} ${LANG === "vi" ? "kết quả" : "results"}</div><table class="tbl">${res.slice(0, 100).map(r => r.h).join("")}</table></div>`;
+  };
+  $$("#arQ,#arP,#arD,#arS,#arF").forEach(e => e.oninput = run);
+  run();
+}
+
+// ================= SƠ ĐỒ TỔ CHỨC =================
+function pgOrg(el) {
+  const A = APP.agents.filter(a => a.enabled);
+  const node = (a, boss) => `<div class="card node ${boss ? "boss" : ""}"><canvas width="160" height="150" data-por="${a.id}" style="width:80px;height:75px"></canvas><div><b style="color:var(--gold)">${esc(a.short)}</b></div><div class="small">${esc(a.title)}</div><div class="small muted">${esc(a.jobs)}</div><div class="small mt">⚙ ${a.model === "auto" ? t("auto") : a.model === "claude" ? "Claude" : t("offline")}</div></div>`;
+  const lv1 = A.filter(a => a.id === "director"), lv2 = A.filter(a => a.id === "supervisor"), lv4 = A.filter(a => ["qa", "archive"].includes(a.id));
+  const lv3 = A.filter(a => !["director", "supervisor", "qa", "archive"].includes(a.id));
+  el.innerHTML = `<div class="page-title"><h2>🧩 ${t("org")}</h2><span class="grow"></span>${can("admin") ? `<button class="btn" onclick="go('settings','staff')">✏️ ${t("tabStaff")}</button>` : ""}</div>
+    <div class="org"><div class="lvl">${lv1.map(a => node(a, true)).join("")}</div><div style="font-size:24px;color:var(--gold)">▼</div><div class="lvl">${lv2.map(a => node(a)).join("")}</div><div style="font-size:24px;color:var(--gold)">▼</div><div class="lvl">${lv3.map(a => node(a)).join("")}</div><div style="font-size:24px;color:var(--gold)">▼</div><div class="lvl">${lv4.map(a => node(a)).join("")}</div></div>`;
+  $$("[data-por]").forEach(c => Office.portrait(c, c.dataset.por));
+}
+
+// ================= CÀI ĐẶT =================
+async function pgSettings(el) {
+  const tabs = [["ai", t("tabAI"), "admin"], ["staff", t("tabStaff"), "viewer"], ["users", t("tabUsers"), "admin"], ["ui", t("tabUI"), "viewer"], ["account", t("myAccount"), "viewer"], ["log", t("tabLog"), "admin"], ["backup", t("tabBackup"), "admin"], ["about", t("tabAbout"), "viewer"]].filter(x => can(x[2]));
+  let cur = APP.sub && tabs.find(x => x[0] === APP.sub) ? APP.sub : tabs[0][0];
+  el.innerHTML = `<div class="page-title"><h2>⚙️ ${t("settings")}</h2></div><div class="tabs">${tabs.map(([k, l]) => `<button data-k="${k}" class="${k === cur ? "on" : ""}">${esc(l)}</button>`).join("")}</div><div id="setBody"></div>`;
+  $$(".tabs button", el).forEach(b => b.onclick = () => { APP.sub = b.dataset.k; pgSettings(el); });
+  const body = $("#setBody");
+  ({ ai: setAI, staff: setStaff, users: setUsers, ui: setUI, account: setAccount, log: setLog, backup: setBackup, about: setAbout }[cur])(body);
+}
+async function setAI(b) {
+  const c = AI.cfg, ol = await AI.checkOllama();
+  b.innerHTML = `<div class="grid" style="grid-template-columns:1fr 1fr">
+    <div class="card"><h3>🧠 ${t("aiMode")}</h3>
+      ${[["auto", t("modeAuto")], ["online", t("modeOnline")], ["offline", t("modeOffline")], ["sim", t("modeSim")]].map(([v, l]) => `<label class="row" style="margin:6px 0"><input type="radio" name="aimode" value="${v}" ${c.mode === v ? "checked" : ""}> ${l}</label>`).join("")}
+      <label class="f">${t("tokenLimit")}</label><input class="inp" type="number" id="ai_lim" value="${c.tokenLimit}">
+      <p class="small muted">${LANG === "vi" ? "Tự động: có mạng và nội dung không nhạy cảm → Claude; mất mạng hoặc có dữ liệu định danh người bệnh → AI cục bộ." : "Auto: online & non-sensitive → Claude; offline or patient identifiers → local AI."}</p></div>
+    <div class="card"><h3>☁️ Claude (${t("online")})</h3>
+      <label class="f">${t("claudeKey")}</label>${pwField("ai_key", AI.key ? "•••••••• (" + (LANG === "vi" ? "đã lưu" : "saved") + ")" : "sk-ant-…")}
+      <p class="small muted">🔒 ${t("keyHint")}</p>
+      <label class="f">${t("claudeModel")}</label><input class="inp" id="ai_model" list="cmodels" value="${esc(c.claudeModel)}">
+      <datalist id="cmodels"><option value="claude-sonnet-5-5"><option value="claude-opus-5-5"><option value="claude-fable-5-2"><option value="claude-haiku-5-5"></datalist>
+      <div class="row mt"><button class="btn" id="ai_tc">🔌 ${t("testConn")}</button><span id="ai_tcr" class="small"></span></div></div>
+    <div class="card"><h3>💻 ${t("modeOffline")}</h3>
+      <label class="f">${t("ollamaUrl")}</label><input class="inp" id="ai_ourl" value="${esc(c.ollamaUrl)}">
+      <label class="f">${t("ollamaModel")}</label>${ol.ok && ol.models.length ? `<select class="inp" id="ai_omodel">${ol.models.map(m => `<option ${m === c.ollamaModel ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>` : `<input class="inp" id="ai_omodel" value="${esc(c.ollamaModel)}">`}
+      <div class="mt small">${ol.ok ? `<span style="color:var(--green)">● ${t("connOk")}</span> — ${ol.models.length} model` : `<span style="color:var(--amber)">● ${t("connFail")}</span>`}</div>
+      <p class="small muted">${t("ollamaHint")}<br>RAM: ${navigator.deviceMemory ? "≥ " + navigator.deviceMemory + " GB" : "?"} · CPU: ${navigator.hardwareConcurrency || "?"} ${LANG === "vi" ? "luồng" : "threads"}</p>
+      <div class="row"><button class="btn" id="ai_to">🔌 ${t("testConn")}</button><span id="ai_tor" class="small"></span></div></div>
+  </div><div class="row mt"><button class="btn primary" id="ai_save">💾 ${t("save")}</button></div>`;
+  const collect = async () => {
+    c.mode = $("input[name=aimode]:checked").value; c.tokenLimit = +$("#ai_lim").value || 0;
+    c.claudeModel = $("#ai_model").value.trim() || "claude-sonnet-5-5"; c.ollamaUrl = $("#ai_ourl").value.trim(); c.ollamaModel = $("#ai_omodel").value.trim();
+    const k = $("#ai_key").value.trim(); if (k) { await AI.setKey(k); $("#ai_key").value = ""; toast(t("keySaved"), "ok"); }
+    await AI.save(); await audit("ai_config", c.mode + " / " + c.claudeModel + " / " + c.ollamaModel);
+    updateStatus();
+  };
+  $("#ai_save").onclick = async () => { await collect(); toast(t("saved"), "ok"); };
+  $("#ai_tc").onclick = async () => { await collect(); $("#ai_tcr").textContent = "…"; try { const r = await AI.testClaude(); $("#ai_tcr").innerHTML = `<span style="color:var(--green)">✔ ${t("connOk")}: ${esc(r.slice(0, 40))}</span>`; } catch (e) { $("#ai_tcr").innerHTML = `<span style="color:var(--red)">✖ ${esc(e.message)}</span>`; } };
+  $("#ai_to").onclick = async () => {
+    await collect(); $("#ai_tor").textContent = "…";
+    const r = await AI.checkOllama();
+    if (!r.ok) { $("#ai_tor").innerHTML = `<span style="color:var(--red)">✖ ${t("connFail")} — ${LANG === "vi" ? "Hãy chạy Ollama. Nếu vẫn lỗi, đặt biến môi trường OLLAMA_ORIGINS=* rồi khởi động lại Ollama." : "Start Ollama; if needed set OLLAMA_ORIGINS=*."}</span>`; return; }
+    try { const x = await AI.ollama("Trả lời ngắn.", "Chào bạn, trả lời: OK", 20); $("#ai_tor").innerHTML = `<span style="color:var(--green)">✔ ${esc(x.text.slice(0, 40))}</span>`; } catch (e) { $("#ai_tor").innerHTML = `<span style="color:var(--red)">✖ ${esc(e.message)}</span>`; }
+    updateStatus();
+  };
+}
+function setStaff(b) {
+  const edit = can("admin");
+  b.innerHTML = `${edit ? `<div class="row"><button class="btn primary" id="stAdd">＋ ${t("addDept")}</button><button class="btn" id="stReset">↺ ${LANG === "vi" ? "Khôi phục mặc định" : "Reset defaults"}</button></div>` : `<p class="muted">${t("viewOnly")}</p>`}
+    <div class="grid mt" style="grid-template-columns:repeat(auto-fill,minmax(420px,1fr))">${APP.agents.map((a, i) => `<div class="card" data-i="${i}">
+      <div class="agent-card"><canvas width="140" height="130" data-por="${a.id}" style="width:70px;height:65px"></canvas><div class="grow">
+      <label class="f">${t("agentName")}</label><input class="inp" data-f="name" value="${esc(a.name)}" ${edit ? "" : "disabled"}>
+      <div class="row"><div class="grow"><label class="f">${LANG === "vi" ? "Tên ngắn" : "Short"}</label><input class="inp" data-f="short" value="${esc(a.short)}" ${edit ? "" : "disabled"}></div><div class="grow"><label class="f">${t("agentTitle")}</label><input class="inp" data-f="title" value="${esc(a.title)}" ${edit ? "" : "disabled"}></div></div></div></div>
+      <label class="f">${t("dept")}</label><input class="inp" data-f="dept" value="${esc(a.dept)}" ${edit ? "" : "disabled"}>
+      <label class="f">${t("agentJobs")}</label><input class="inp" data-f="jobs" value="${esc(a.jobs)}" ${edit ? "" : "disabled"}>
+      <label class="f">${t("agentPrompt")}</label><textarea class="inp" data-f="prompt" ${edit ? "" : "disabled"}>${esc(a.prompt)}</textarea>
+      <div class="row"><div class="grow"><label class="f">${t("agentModel")}</label><select class="inp" data-f="model" ${edit ? "" : "disabled"}>${[["auto", t("auto")], ["claude", "Claude"], ["local", t("offline") + " (Ollama)"]].map(([v, l]) => `<option value="${v}" ${a.model === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      ${!a.builtin ? `<div class="grow"><label class="f">${LANG === "vi" ? "Khu vực văn phòng" : "Office zone"}</label><select class="inp" data-f="zone" ${edit ? "" : "disabled"}>${Office.zones.map(z => `<option value="${z.id}" ${a.zone === z.id ? "selected" : ""}>${esc(LANG === "vi" ? z.vi : z.en)}</option>`).join("")}</select></div>` : ""}
+      <label class="row" style="margin-top:28px"><input type="checkbox" data-f="enabled" ${a.enabled ? "checked" : ""} ${edit && !["director", "qa"].includes(a.id) ? "" : "disabled"}> ${t("enabled")}</label>
+      ${edit && !a.builtin ? `<button class="btn sm danger" data-del="${i}" style="margin-top:28px">🗑</button>` : ""}</div></div>`).join("")}</div>
+    ${edit ? `<div class="row mt"><button class="btn primary" id="stSave">💾 ${t("save")}</button></div>` : ""}`;
+  $$("[data-por]", b).forEach(c => Office.portrait(c, c.dataset.por));
+  if (!edit) return;
+  const collect = () => $$("[data-i]", b).forEach(card => { const a = APP.agents[+card.dataset.i]; $$("[data-f]", card).forEach(f => a[f.dataset.f] = f.type === "checkbox" ? f.checked : f.value); });
+  $("#stSave").onclick = async () => { collect(); await DB.kset("agents", APP.agents); syncAgentsToOffice(); await audit("agents_edit", ""); toast(t("saved"), "ok"); };
+  $("#stAdd").onclick = () => { collect(); const id = "dept" + Date.now().toString(36); APP.agents.push({ id, short: "Phòng mới", name: "New Agent", title: "Chuyên viên", dept: "Phòng mới", jobs: "", prompt: "", model: "auto", zone: "analyst", enabled: true, builtin: false }); setStaff(b); };
+  $("#stReset").onclick = async () => { if (!(await confirmDlg(t("confirmDel")))) return; APP.agents = DEFAULT_AGENTS.map(a => ({ ...a })); await DB.kset("agents", APP.agents); syncAgentsToOffice(); setStaff(b); };
+  $$("[data-del]", b).forEach(x => x.onclick = () => { collect(); APP.agents.splice(+x.dataset.del, 1); setStaff(b); });
+}
+async function setUsers(b) {
+  const us = (await DB.all("users")).sort((a, b) => (a.status === "pending" ? -1 : 0) - (b.status === "pending" ? -1 : 0) || a.createdAt - b.createdAt);
+  b.innerHTML = `<div class="row"><button class="btn primary" id="uAdd">＋ ${t("addUser")}</button></div>
+    <div class="card mt"><table class="tbl"><tr><th>${t("username")}</th><th>${t("displayName")}</th><th>${t("role")}</th><th>${t("status")}</th><th></th></tr>
+    ${us.map(u => `<tr><td><b>${esc(u.username)}</b><div class="small muted">${esc(u.unit || "")}</div></td><td>${esc(u.displayName)}</td>
+      <td><select class="inp" data-role="${esc(u.id)}" ${u.id === APP.user.username ? "disabled" : ""}>${["admin", "approver", "user", "viewer"].map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${t("r_" + r)}</option>`).join("")}</select></td>
+      <td>${u.status === "pending" ? `<span class="badge b-wait">${t("s_pending")}</span>` : u.status === "disabled" ? `<span class="badge b-err">${t("s_disabled")}</span>` : `<span class="badge b-ok">${t("s_active")}</span>`}${u.lockUntil > Date.now() ? ' <span class="badge b-err">🔒</span>' : ""}</td>
+      <td class="row">${u.id === APP.user.username ? "" : `${u.status === "pending" ? `<button class="btn sm gold" data-ap="${esc(u.id)}">${t("approveUser")}</button>` : ""}
+        <button class="btn sm" data-lk="${esc(u.id)}">${u.status === "disabled" ? t("unlock") : t("lock")}</button><button class="btn sm" data-rp="${esc(u.id)}">${t("resetUserPw")}</button><button class="btn sm danger" data-dl="${esc(u.id)}">🗑</button>`}</td></tr>`).join("")}</table></div>`;
+  const upd = async (id, fn, act) => { const u = await DB.get("users", id); fn(u); await DB.put("users", u); await audit(act, id); setUsers(b); };
+  $$("[data-role]", b).forEach(s => s.onchange = () => upd(s.dataset.role, u => u.role = s.value, "user_role:" + s.value));
+  $$("[data-ap]", b).forEach(x => x.onclick = () => upd(x.dataset.ap, u => u.status = "active", "user_approve"));
+  $$("[data-lk]", b).forEach(x => x.onclick = () => upd(x.dataset.lk, u => { u.status = u.status === "disabled" ? "active" : "disabled"; u.lockUntil = 0; u.failCount = 0; }, "user_lock_toggle"));
+  $$("[data-dl]", b).forEach(x => x.onclick = async () => { if (await confirmDlg(t("confirmDel"))) { await DB.del("users", x.dataset.dl); await audit("user_delete", x.dataset.dl); setUsers(b); } });
+  $$("[data-rp]", b).forEach(x => x.onclick = () => tempPwDialog(x.dataset.rp, () => setUsers(b)));
+  $("#uAdd").onclick = () => {
+    const m = modal(`<h3>${t("addUser")}</h3><label class="f">${t("username")}</label><input class="inp" id="nu_u"><label class="f">${t("displayName")}</label><input class="inp" id="nu_n"><label class="f">${t("unit")}</label><input class="inp" id="nu_unit" value="${esc(APP.user.unit || "")}">
+      <label class="f">${t("role")}</label><select class="inp" id="nu_r">${["user", "approver", "viewer", "admin"].map(r => `<option value="${r}">${t("r_" + r)}</option>`).join("")}</select>
+      <label class="f">${t("tempPw")}</label><input class="inp" id="nu_p" value="${genTempPw()}"><p class="small muted">${t("pwRule")}</p><div id="nu_m"></div>
+      <div class="actions"><button class="btn" data-close>${t("cancel")}</button><button class="btn primary" id="nu_go">${t("create")}</button></div>`);
+    $("#nu_go", m.el).onclick = async () => {
+      const u = $("#nu_u", m.el).value.trim().toLowerCase(), p = $("#nu_p", m.el).value;
+      const err = s => $("#nu_m", m.el).innerHTML = `<div class="msg err">${esc(s)}</div>`;
+      if (!/^[a-z0-9._-]{3,40}$/.test(u)) return err(t("username"));
+      if (await DB.get("users", u)) return err(t("userExists"));
+      if (!Sec.strong(p)) return err(t("pwWeak"));
+      await DB.put("users", { id: u, username: u, displayName: $("#nu_n", m.el).value.trim() || u, unit: $("#nu_unit", m.el).value.trim(), role: $("#nu_r", m.el).value, status: "active", pw: await Sec.hash(p), mustChange: true, failCount: 0, lockUntil: 0, createdAt: Date.now() });
+      await audit("user_create", u); m.close(); setUsers(b);
+      modal(`<h3>✔ ${esc(u)}</h3><p>${t("tempPw")}:</p><div class="code-box">${esc(p)}</div><p class="small muted">${t("mustChange")}</p><div class="actions"><button class="btn primary" data-close>OK</button></div>`);
+    };
+  };
+}
+function genTempPw() { const a = "ABCDEFGHJKMNPQRSTUVWXYZ", b = "abcdefghjkmnpqrstuvwxyz", d = "23456789", s = "!@#$%&*"; const r = n => crypto.getRandomValues(new Uint32Array(1))[0] % n; let p = a[r(a.length)] + b[r(b.length)] + b[r(b.length)] + d[r(d.length)] + s[r(s.length)]; for (let i = 0; i < 5; i++) { const all = a + b + d; p += all[r(all.length)]; } return p; }
+function tempPwDialog(id, done) {
+  const p = genTempPw();
+  const m = modal(`<h3>${t("resetUserPw")}: ${esc(id)}</h3><label class="f">${t("tempPw")}</label><input class="inp" id="tp" value="${p}"><div class="actions"><button class="btn" data-close>${t("cancel")}</button><button class="btn primary" id="tpGo">OK</button></div>`);
+  $("#tpGo", m.el).onclick = async () => { const v = $("#tp", m.el).value; if (!Sec.strong(v)) return toast(t("pwWeak"), "err"); const u = await DB.get("users", id); u.pw = await Sec.hash(v); u.mustChange = true; u.lockUntil = 0; u.failCount = 0; await DB.put("users", u); await audit("user_reset_pw", id); m.close(); toast(t("saved"), "ok"); done && done(); };
+}
+function setUI(b) {
+  const u = APP.ui;
+  b.innerHTML = `<div class="card" style="max-width:640px">
+    <label class="f">${t("theme")}</label><div class="row"><button class="btn ${u.theme === "dark" ? "primary" : ""}" data-th="dark">🌙 ${t("dark")}</button><button class="btn ${u.theme === "light" ? "primary" : ""}" data-th="light">☀️ ${t("light")}</button></div>
+    <label class="f">${t("fontSize")}: <b id="fsv">${u.fontSize}px</b></label><input type="range" min="13" max="20" value="${u.fontSize}" id="fs" style="width:100%">
+    <label class="row mt"><input type="checkbox" id="eco" ${u.eco ? "checked" : ""}> ${t("ecoMode")}</label>
+    <label class="row mt"><input type="checkbox" id="snd" ${u.sound ? "checked" : ""}> ${t("sound")}</label>
+    <label class="row mt"><input type="checkbox" id="intro" ${u.introEvery ? "checked" : ""}> ${t("introEvery")}</label>
+    <label class="f">${t("idleMin")}</label><input class="inp" type="number" min="5" max="480" id="idle" value="${u.idleMin}" style="max-width:140px">
+    <label class="f">Ngôn ngữ / Language</label>${langSwitch().replace(/lang-sw/, "lang-sw auth-lang-inline")}
+    <div class="row mt"><button class="btn" onclick="sessionStorage.removeItem('introSeen');showIntro()">▶ Video intro</button></div></div>`;
+  const save = () => { DB.kset("ui", APP.ui); applyUi(); };
+  $$("[data-th]", b).forEach(x => x.onclick = () => { u.theme = x.dataset.th; save(); setUI(b); });
+  $("#fs").oninput = e => { u.fontSize = +e.target.value; $("#fsv").textContent = u.fontSize + "px"; save(); };
+  $("#eco").onchange = e => { u.eco = e.target.checked; Office.setEco(u.eco); save(); };
+  $("#snd").onchange = e => { u.sound = e.target.checked; Office.setSound(u.sound); save(); };
+  $("#intro").onchange = e => { u.introEvery = e.target.checked; save(); };
+  $("#idle").onchange = e => { u.idleMin = Math.max(5, +e.target.value || 30); save(); };
+  $$(".lang-sw button", b).forEach(x => x.style.color = "var(--text)");
+}
+function setAccount(b) {
+  const u = APP.user;
+  b.innerHTML = `<div class="card" style="max-width:520px"><h3>👤 ${esc(u.displayName)}</h3><p class="small muted">${esc(u.username)} · ${t("r_" + u.role)} · ${esc(u.unit || "")}</p>
+    <label class="f">${t("displayName")}</label><input class="inp" id="ac_n" value="${esc(u.displayName)}">
+    <label class="f">${t("unit")}</label><input class="inp" id="ac_u" value="${esc(u.unit || "")}">
+    <button class="btn mt" id="ac_save">💾 ${t("save")}</button>
+    <h3 class="mt">🔑 ${t("changePw")}</h3>
+    <label class="f">${t("oldPw")}</label>${pwField("ac_old")}<label class="f">${t("newPw")}</label>${pwField("ac_new")}<label class="f">${t("confirmPw")}</label>${pwField("ac_new2")}
+    <p class="small muted">${t("pwRule")}</p><button class="btn primary" id="ac_pw">${t("changePw")}</button><div id="ac_m"></div>
+    ${u.role === "admin" ? `<h3 class="mt">🧯 ${t("recoveryCode")}</h3><button class="btn" id="ac_rc">${LANG === "vi" ? "Tạo mã khôi phục mới" : "New recovery code"}</button>` : ""}</div>`;
+  $("#ac_save").onclick = async () => { const x = await DB.get("users", u.username); x.displayName = $("#ac_n").value.trim() || x.displayName; x.unit = $("#ac_u").value.trim(); await DB.put("users", x); APP.user = x; toast(t("saved"), "ok"); renderShell(); };
+  $("#ac_pw").onclick = async () => {
+    const msg = (s, k = "err") => $("#ac_m").innerHTML = `<div class="msg ${k}">${esc(s)}</div>`;
+    const x = await DB.get("users", u.username);
+    if (!(await Sec.verify($("#ac_old").value, x.pw))) return msg(t("wrongPw"));
+    if (!Sec.strong($("#ac_new").value)) return msg(t("pwWeak"));
+    if ($("#ac_new").value !== $("#ac_new2").value) return msg(t("pwMismatch"));
+    x.pw = await Sec.hash($("#ac_new").value); await DB.put("users", x); APP.user = x; await audit("change_pw", "");
+    msg(t("pwChanged"), "ok"); $$("#ac_old,#ac_new,#ac_new2").forEach(i => i.value = "");
+  };
+  const rc = $("#ac_rc"); if (rc) rc.onclick = async () => { const c = Sec.recoveryCode(); await DB.kset("recovery", { user: u.username, ...(await Sec.hash(c.replace(/-/g, ""))) }); await audit("recovery_new", ""); modal(`<h3>${t("recoveryTitle")}</h3><p>${t("recoveryDesc")}</p><div class="code-box">${c}</div><div class="actions"><button class="btn primary" data-close>${t("savedIt")}</button></div>`); };
+}
+async function setLog(b) {
+  const logs = (await DB.all("audit")).sort((a, b) => b.ts - a.ts).slice(0, 500);
+  b.innerHTML = `<div class="card"><div class="row"><span class="muted small">${logs.length}</span><span class="grow"></span><button class="btn sm" id="lgExp">⬇ CSV</button></div><table class="tbl">${`<tr><th>${t("time")}</th><th>${t("username")}</th><th>Action</th><th>Detail</th></tr>`}${logs.map(l => `<tr><td class="small">${fmtTime(l.ts)}</td><td>${esc(l.user)}</td><td><code>${esc(l.action)}</code></td><td class="small">${esc(l.detail)}</td></tr>`).join("")}</table></div>`;
+  $("#lgExp").onclick = () => { downloadBlob(new Blob(["\ufeffTime,User,Action,Detail\n" + logs.map(l => [new Date(l.ts).toISOString(), l.user, l.action, l.detail].map(v => '"' + String(v).replace(/"/g, '""') + '"').join(",")).join("\n")], { type: "text/csv" }), "nhat-ky.csv"); audit("export_log", ""); };
+}
+async function snapshot() {
+  const data = {};
+  for (const s of ["users", "projects", "docs", "tasks", "audit"]) data[s] = await DB.all(s);
+  data.kv = { agents: await DB.kget("agents"), aiCfg: await DB.kget("aiCfg"), ui: await DB.kget("ui"), recovery: await DB.kget("recovery"), usage: await DB.kget("usage") };
+  return { format: "ttdh-backup", version: 1, ts: Date.now(), data };
+}
+async function autoBackup() {
+  const today = new Date().toISOString().slice(0, 10);
+  if (await DB.get("backups", today)) return;
+  const snap = await snapshot();
+  await DB.put("backups", { id: today, ts: Date.now(), blob: await gzipJson(snap) });
+  const all = (await DB.all("backups")).sort((a, b) => b.ts - a.ts);
+  for (const x of all.slice(7)) await DB.del("backups", x.id);
+}
+async function restoreSnap(snap) {
+  if (snap.format !== "ttdh-backup") throw new Error("format");
+  for (const s of ["users", "projects", "docs", "tasks", "audit"]) { await DB.clear(s); for (const o of snap.data[s] || []) await DB.put(s, o); }
+  for (const [k, v] of Object.entries(snap.data.kv || {})) if (v !== undefined && v !== null) await DB.kset(k, v);
+  await audit("restore", new Date(snap.ts).toISOString());
+  toast(t("restored"), "ok"); setTimeout(() => location.reload(), 1500);
+}
+async function setBackup(b) {
+  const list = (await DB.all("backups")).sort((a, b) => b.ts - a.ts);
+  b.innerHTML = `<div class="card" style="max-width:760px"><div class="row"><button class="btn primary" id="bkNow">💾 ${t("backupNow")} + ${t("downloadBackup")}</button><label class="btn">📥 ${t("restoreFile")}<input type="file" hidden id="bkFile" accept=".ttdh-backup,.gz"></label></div>
+    <h3 class="mt">${t("backupList")}</h3><table class="tbl">${list.map(x => `<tr><td>📦 ${x.id}</td><td class="small muted">${fmtTime(x.ts)} · ${(x.blob.size / 1024).toFixed(0)} KB</td><td class="row"><button class="btn sm" data-bd="${x.id}">⬇</button><button class="btn sm gold" data-br="${x.id}">${t("restore")}</button></td></tr>`).join("") || `<tr><td class="muted">—</td></tr>`}</table>
+    <p class="small muted">${LANG === "vi" ? "Khóa API Claude không nằm trong bản sao lưu (chỉ giải mã được trên máy này). Sau khi khôi phục sang máy khác, hãy nhập lại khóa." : "The Claude key is not included in backups."}</p></div>`;
+  $("#bkNow").onclick = async () => { const s = await snapshot(); const blob = await gzipJson(s); await DB.put("backups", { id: new Date().toISOString().slice(0, 10), ts: Date.now(), blob }); downloadBlob(blob, "sao-luu-" + new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-") + ".ttdh-backup"); await audit("backup", ""); setBackup(b); };
+  $$("[data-bd]", b).forEach(x => x.onclick = async () => { const r = await DB.get("backups", x.dataset.bd); downloadBlob(r.blob, "sao-luu-" + r.id + ".ttdh-backup"); });
+  $$("[data-br]", b).forEach(x => x.onclick = async () => { if (!(await confirmDlg(t("confirmDel")))) return; const r = await DB.get("backups", x.dataset.br); await restoreSnap(await gunzipJson(r.blob)); });
+  $("#bkFile").onchange = async e => { const f = e.target.files[0]; if (!f || !(await confirmDlg(t("confirmDel")))) return; try { await restoreSnap(await gunzipJson(f)); } catch (er) { toast(t("readFail") + ": " + er.message, "err"); } };
+}
+function setAbout(b) {
+  b.innerHTML = `<div class="card center" style="max-width:720px;margin:auto"><img src="assets/logo-512.png" style="width:220px" alt="logo"><h2 style="color:var(--gold)">${t("appName")}</h2><p><b>${t("author")}</b></p>
+    <p class="muted">AI Agent Office · ${LANG === "vi" ? "Phiên bản di động – không cần cài đặt" : "Portable edition – no installation"} · v1.0</p>
+    <div class="msg info" style="text-align:left">⚕ ${t("disclaimer")}<br>📜 ${LANG === "vi" ? "Ứng dụng là công cụ hỗ trợ, không thay thế trách nhiệm ký ban hành của người có thẩm quyền. Hình ảnh nhân vật, nội thất và âm thanh trong ứng dụng được vẽ/tạo bằng mã nguồn, không dùng tài nguyên có bản quyền của bên thứ ba." : "A support tool; it does not replace the responsibility of authorized signatories. All characters, furniture and sounds are drawn/generated in code."}</div>
+    <div class="row mt" style="justify-content:center"><button class="btn gold" onclick="sessionStorage.removeItem('introSeen');showIntro()">▶ Video intro</button></div></div>`;
+}
+
+if ("Notification" in window && Notification.permission === "default") setTimeout(() => Notification.requestPermission().catch(() => { }), 8000);
+boot().catch(e => { console.error(e); document.body.innerHTML = `<div style="padding:30px;color:#fff">Lỗi khởi động: ${esc(e.message)}</div>`; });

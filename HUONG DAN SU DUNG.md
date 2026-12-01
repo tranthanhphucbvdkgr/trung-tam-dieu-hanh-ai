@@ -1,0 +1,44 @@
+# TRUNG TÂM ĐIỀU HÀNH CÔNG VIỆC THÔNG MINH
+**Tác giả: Trần Thanh Phúc – Cử nhân Điều dưỡng – Tổng Giám đốc điều hành**
+
+Văn phòng AI Agent: Giám đốc AI tiếp nhận yêu cầu, phân công cho các phòng ban, Phòng Kiểm soát rà soát, con người phê duyệt, rồi xuất Word/Excel/PowerPoint/PDF.
+
+## 1. Mở ứng dụng (không cần cài đặt)
+- Bấm đúp **`MO UNG DUNG.bat`**. Ứng dụng mở trong một cửa sổ riêng (dùng Microsoft Edge có sẵn trên Windows 10/11).
+- Đóng cửa sổ là tắt ứng dụng.
+- Toàn bộ dữ liệu (tài khoản, dự án, nhiệm vụ) lưu trong thư mục **`data`** bên cạnh. Chép cả thư mục `TrungTamDieuHanh` sang USB hoặc máy khác là dùng tiếp được.
+- Ứng dụng chạy tại địa chỉ nội bộ `http://localhost:8765` và chỉ máy này truy cập được.
+
+## 2. Lần đầu sử dụng
+1. Xem video giới thiệu (có nút **Bỏ qua**).
+2. **Thiết lập lần đầu:** tên đăng nhập mặc định `tranthanhphucbvdkgr`. Bạn tự đặt mật khẩu (≥ 8 ký tự, có chữ hoa, chữ thường, chữ số, ký tự đặc biệt).
+3. Chép lại **mã khôi phục** (chỉ hiện một lần). Dùng mã này nếu quên mật khẩu Quản trị.
+
+## 3. Quy trình làm việc
+1. **Văn phòng → ＋** để tạo dự án (hoặc vào mục **Dự án**).
+2. Kéo thả tài liệu vào khung bên phải hoặc bấm **Đính kèm**. Đọc được: .docx, .xlsx, .pptx, .pdf (bản có chữ), .txt, .md, .csv.
+3. Nhập yêu cầu rồi bấm **Giao việc** (hoặc Ctrl+Enter).
+4. Theo dõi văn phòng làm việc: Giám đốc đi giao việc, phòng ban sáng đèn, nhân viên gõ máy, chuyển hồ sơ, Phòng Kiểm soát rà soát.
+5. Khi có thông báo **Chờ phê duyệt**: bấm **Xem kết quả**. Ở đây bạn có thể đọc, chỉnh sửa, **Phê duyệt** hoặc **Yêu cầu sửa**, rồi xuất tệp.
+
+## 4. Kết nối AI (Cài đặt → AI)
+| Chế độ | Cách dùng |
+|---|---|
+| **Trực tuyến – Claude** | Nhập khóa API Claude (lấy tại console.anthropic.com). Khóa được mã hóa và lưu trên máy. |
+| **Ngoại tuyến – AI cục bộ** | Cài Ollama (ollama.com), chạy lệnh `ollama pull qwen2.5:3b` (máy ≥ 16 GB RAM có thể dùng `qwen2.5:7b`). Không cần Internet. |
+| **Tự động** (mặc định) | Có mạng và nội dung không nhạy cảm thì dùng Claude. Mất mạng hoặc có thông tin định danh người bệnh thì dùng AI cục bộ. |
+| **Mô phỏng** | Chưa có AI: văn phòng vẫn chạy đủ quy trình với nội dung khung mẫu để chạy thử. |
+
+Nếu Ollama báo không kết nối được, đặt biến môi trường `OLLAMA_ORIGINS=*` rồi khởi động lại Ollama.
+
+## 5. Bảo mật
+- Mật khẩu chỉ lưu dạng băm (PBKDF2-SHA256, 210.000 vòng).
+- Đăng nhập sai 5 lần thì tài khoản bị khóa 5 phút. Tự đăng xuất sau 30 phút không thao tác (chỉnh được).
+- Trước khi gửi lên Claude, ứng dụng quét thông tin định danh (CCCD, BHYT, số điện thoại, họ tên, địa chỉ người bệnh) và đề nghị ẩn danh hóa hoặc xử lý ngoại tuyến.
+- Nhật ký ghi lại đăng nhập, tạo/xóa dự án, phê duyệt, xuất tệp, thay đổi tài khoản.
+- Sao lưu tự động mỗi ngày (giữ 7 bản). Cài đặt → Sao lưu để tải về hoặc khôi phục.
+
+## 6. Lưu ý
+- Ứng dụng là công cụ hỗ trợ, không thay thế quyết định chuyên môn y tế và trách nhiệm ký ban hành của người có thẩm quyền.
+- Khóa API Claude tính phí theo lượng dùng; theo dõi tại **Bảng điều hành**.
+- Phông chữ Be Vietnam Pro tải từ Google Fonts khi có mạng. Khi không có mạng, ứng dụng dùng Segoe UI của Windows (hiển thị tiếng Việt đầy đủ).

@@ -1,0 +1,12 @@
+# Dữ liệu người dùng: tài khoản, dự án, khóa API mã hóa, hồ sơ trình duyệt — KHÔNG đưa lên GitHub
+data/
+*.db
+*.sqlite
+.env
+.env.*
+*.ttdh-backup
+*.aiop
+node_modules/
+.claude/
+Thumbs.db
+desktop.ini
