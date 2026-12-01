@@ -54,6 +54,8 @@ async function boot() {
   await AI.load();
   AI.checkOllama().then(updateStatus);
   APP.agents = await DB.kget("agents", null) || DEFAULT_AGENTS.map(a => ({ ...a }));
+  for (const a of APP.agents) if (!Array.isArray(a.skills)) a.skills = [...(AGENT_DEFAULT_SKILLS[a.id] || [])];
+  await Skills.load();
   syncAgentsToOffice();
   Office.setEco(APP.ui.eco); Office.setSound(APP.ui.sound);
   window.addEventListener("langchange", () => { applyStatic(); syncAgentsToOffice(); if (APP.user) renderShell(); else renderAuth(APP.authView || "login"); });
@@ -458,7 +460,7 @@ async function pgOffice(el) {
     <div class="chat-head">
       <div class="row"><b style="color:var(--gold)">💬 ${t("assignTitle")}</b></div>
       <div class="row mt" style="margin-top:8px"><select class="inp" id="projSel" style="flex:1"><option value="">${t("noProject")}</option>${projects.map(p => `<option value="${p.id}" ${p.id === APP.projectId ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
-      <button class="btn icon" title="${t("newProject")}" id="newProjBtn">＋</button></div>
+      <button class="btn icon" title="${t("edit")}" id="editProjBtn">✏️</button><button class="btn icon" title="${t("newProject")}" id="newProjBtn">＋</button></div>
     </div>
     <div class="chat-body" id="chatBody"></div>
     <div class="chat-foot" id="chatFoot">
@@ -481,6 +483,7 @@ async function pgOffice(el) {
   $("#oc_eco").onclick = () => { APP.ui.eco = !APP.ui.eco; Office.setEco(APP.ui.eco); DB.kset("ui", APP.ui); $("#oc_eco").classList.toggle("gold", APP.ui.eco); };
   $("#oc_snd").onclick = () => { APP.ui.sound = !APP.ui.sound; Office.setSound(APP.ui.sound); DB.kset("ui", APP.ui); $("#oc_snd").innerHTML = (APP.ui.sound ? "🔊 " : "🔇 ") + t("sound"); $("#oc_snd").classList.toggle("gold", APP.ui.sound); };
   $("#projSel").onchange = e => { APP.projectId = e.target.value || null; DB.kset("lastProject", APP.projectId); renderChat(); };
+  $("#editProjBtn").onclick = async () => { if (!APP.projectId) return toast(t("needProject"), "warn"); projectForm(await DB.get("projects", APP.projectId), () => renderPage()); };
   $("#newProjBtn").onclick = () => projectForm(null, p => { APP.projectId = p.id; DB.kset("lastProject", p.id); renderPage(); });
   $("#fileInp").onchange = e => addAttachments([...e.target.files]);
   $("#sendBtn").onclick = submitRequest;
@@ -557,7 +560,8 @@ async function renderChat() {
     if (Orch.isActive(tk) && can("user")) h += tk.status === "PAUSED" ? `<button class="btn sm" onclick="Orch.resume('${tk.id}')">▶ ${t("resume")}</button>` : `<button class="btn sm" onclick="Orch.pause('${tk.id}')">⏸ ${t("pause")}</button>`;
     if (Orch.isActive(tk) && can("user")) h += `<button class="btn sm danger" onclick="Orch.cancel('${tk.id}')">✕ ${t("cancel")}</button>`;
     if (tk.status === "ERROR" && can("user")) h += `<button class="btn sm gold" onclick="Orch.retry('${tk.id}')">↻ ${t("retry")}</button>`;
-    h += `</div>${tk.providers && tk.providers.length ? `<div class="small muted mt">${t("modelUsed")}: ${esc(tk.providers.join(", "))}</div>` : ""}</div>`;
+    const sk = [...new Set(Object.values(tk.skillsUsed || {}).flat())];
+    h += `</div>${tk.providers && tk.providers.length ? `<div class="small muted mt">${t("modelUsed")}: ${esc(tk.providers.join(", "))}</div>` : ""}${sk.length ? `<div class="small muted">🧠 Skill: ${esc(sk.join(", "))}</div>` : ""}</div>`;
   }
   el.innerHTML = h;
   el.scrollTop = el.scrollHeight;
@@ -653,13 +657,20 @@ const Orch = {
     }
     chunks.sort((a, b) => b.s - a.s || a.i - b.i);
     let out = "", n = 0;
+    // Biểu mẫu của dự án luôn được đưa vào trước
+    for (const d of docs.filter(d => d.isTemplate)) {
+      const c = d.text.slice(0, Math.min(6000, Math.floor(maxChars / 2)));
+      if (n + c.length > maxChars) break;
+      out += `\n[BIỂU MẪU BẮT BUỘC: ${d.name}] — trình bày sản phẩm theo đúng bố cục, đề mục, thể thức của biểu mẫu này\n${c}\n`; n += c.length;
+    }
+    for (let i = chunks.length - 1; i >= 0; i--) if (docs.find(d => d.name === chunks[i].name && d.isTemplate)) chunks.splice(i, 1);
     for (const ch of chunks) { if (n + ch.c.length > maxChars) break; out += `\n[Nguồn: ${ch.name}]\n${ch.c}\n`; n += ch.c.length; }
     return out;
   },
   agent(id) { return APP.agents.find(a => a.id === id) || DEFAULT_AGENTS.find(a => a.id === id); },
 
   // ---- Gọi AI có xử lý mất mạng ----
-  async ai(tk, agentId, user, maxTokens) {
+  async ai(tk, agentId, user, maxTokens, extraSkills = []) {
     const a = this.agent(agentId);
     let prov = AI.route(a, { pii: tk.pii === "local", force: tk.force });
     if (prov === "claude" && !navigator.onLine) {
@@ -667,8 +678,21 @@ const Orch = {
       if (ch === "local") { tk.force = "local"; prov = "local"; }
       else { await new Promise(r => this.netWaiters.push(r)); }
     }
+    // Hướng dẫn dự án + Skill phù hợp (giống Projects trên Claude)
+    const project = await DB.get("projects", tk.projectId);
+    const isLocal = prov === "local";
+    let picked = Skills.pick(tk.request + "\n" + String(user).slice(0, 2500), agentId, project, isLocal ? 1 : 3);
+    // skill do Giám đốc AI chỉ định cho việc này được ưu tiên
+    const assigned = extraSkills.map(id => Skills.get(id)).filter(s => s && (Skills.isOn(s) || (project && project.skillMode === "custom" && (project.skills || []).includes(s.id))));
+    if (assigned.length) picked = [...assigned.map(s => ({ s, why: "Giám đốc giao" })), ...picked.filter(x => !assigned.includes(x.s))];
+    picked = picked.slice(0, isLocal ? 2 : 5);
+    tk.skillsUsed = tk.skillsUsed || {};
+    tk.skillsUsed[agentId] = picked.map(x => x.s.name);
     if (prov === "sim") return { text: null, model: t("simulate"), sim: true };
-    const sys = COMMON_PROMPT(a, LANG);
+    let sys = COMMON_PROMPT(a, LANG);
+    if (project && project.instructions && project.instructions.trim()) sys += `\n\n## HƯỚNG DẪN RIÊNG CỦA DỰ ÁN "${project.name}" (bắt buộc tuân theo)\n${project.instructions.trim()}`;
+    sys += Skills.block(picked, isLocal ? 2400 : 14000);
+    if (isLocal) sys += "\n\nLUÔN viết ra sản phẩm hoàn chỉnh ngay; chỗ thiếu dữ liệu thì ghi [CHƯA ĐỦ DỮ LIỆU: …], KHÔNG hỏi lại người dùng.";
     let u = user;
     if (tk.pii === "mask") u = PII.mask(u);
     const ctl = new AbortController(); (this.ctl[tk.id] = this.ctl[tk.id] || {}).abort = ctl;
@@ -714,7 +738,10 @@ const Orch = {
         Office.emit("analyzing");
         const ctx = await this.context(tk, tk.request, AI.route(this.agent("director")) === "local" ? 5000 : 14000);
         const deptList = agentsList.map(a => `- ${a.id}: ${a.dept} — ${a.jobs}`).join("\n");
-        const u = `YÊU CẦU CỦA NGƯỜI DÙNG:\n${tk.request}\n\n${tk.answers.length ? "THÔNG TIN BỔ SUNG TỪ NGƯỜI DÙNG:\n" + tk.answers.join("\n") + "\n\n" : ""}DỰ ÁN: ${project ? project.name + " – " + (project.desc || "") + " – Đơn vị: " + (project.unit || "") : ""}\n\nTRÍCH TÀI LIỆU DỰ ÁN:\n${ctx || "(không có tài liệu)"}\n\nCÁC PHÒNG CÓ THỂ GIAO VIỆC:\n${deptList}\n\nHãy phân tích và lập kế hoạch. Trả về DUY NHẤT một JSON:\n{"analysis":"…","product_type":"…","missing_info":["…"],"ask_user":false,"question":"","subtasks":[{"dept":"<id phòng>","instruction":"<chỉ đạo cụ thể>"}]}\nQuy tắc: tối đa 5 việc con, sắp theo thứ tự thực hiện; chỉ đặt ask_user=true khi thiếu thông tin then chốt khiến không thể bắt đầu (thiếu số liệu thì KHÔNG hỏi mà để các phòng gắn nhãn [CHƯA ĐỦ DỮ LIỆU]).`;
+        // Danh mục skill để Giám đốc AI giao cho từng phòng (chỉ khi dùng Claude — AI cục bộ có ngữ cảnh ngắn)
+        const pool = project && project.skillMode === "custom" ? (project.skills || []).map(id => Skills.get(id)).filter(Boolean) : Skills.enabled();
+        const catalog = AI.route(this.agent("director"), { force: tk.force }) === "claude" && pool.length ? "\n\nDANH MỤC SKILL (id — mô tả). Với mỗi việc con, chọn 0–3 skill phù hợp nhất và ghi vào \"skills\":\n" + pool.map(s => `- ${s.id} — ${(s.description || "").slice(0, 160)}`).join("\n") : "";
+        const u = `YÊU CẦU CỦA NGƯỜI DÙNG:\n${tk.request}\n\n${tk.answers.length ? "THÔNG TIN BỔ SUNG TỪ NGƯỜI DÙNG:\n" + tk.answers.join("\n") + "\n\n" : ""}DỰ ÁN: ${project ? project.name + " – " + (project.desc || "") + " – Đơn vị: " + (project.unit || "") : ""}\n\nTRÍCH TÀI LIỆU DỰ ÁN:\n${ctx || "(không có tài liệu)"}\n\nCÁC PHÒNG CÓ THỂ GIAO VIỆC:\n${deptList}${catalog}\n\nHãy phân tích và lập kế hoạch. Trả về DUY NHẤT một JSON:\n{"analysis":"…","product_type":"…","missing_info":["…"],"ask_user":false,"question":"","subtasks":[{"dept":"<id phòng>","instruction":"<chỉ đạo cụ thể>","skills":["<id skill>"]}]}\nQuy tắc: tối đa 5 việc con, sắp theo thứ tự thực hiện; chỉ đặt ask_user=true khi thiếu thông tin then chốt khiến không thể bắt đầu (thiếu số liệu thì KHÔNG hỏi mà để các phòng gắn nhãn [CHƯA ĐỦ DỮ LIỆU]).`;
         const r = await this.ai(tk, "director", u, 1500);
         await this.gate(tk);
         let plan = r.sim ? SIM.plan(tk.request) : extractJson(r.text);
@@ -729,7 +756,7 @@ const Orch = {
           return;
         }
         tk.plan = plan; tk.planAnswers = tk.answers.length;
-        tk.subtasks = plan.subtasks.map(s => ({ dept: s.dept, instruction: s.instruction, status: "pending", output: "", note: "", rejects: 0 }));
+        tk.subtasks = plan.subtasks.map(s => ({ dept: s.dept, instruction: s.instruction, skills: Array.isArray(s.skills) ? s.skills.filter(id => Skills.get(id)).slice(0, 3) : [], status: "pending", output: "", note: "", rejects: 0 }));
         this.log(tk, agentShort("director"), (vi ? "Phân tích: " : "Analysis: ") + (plan.analysis || ""));
         if (plan.missing_info && plan.missing_info.length) this.log(tk, agentShort("director"), (vi ? "Thông tin còn thiếu: " : "Missing info: ") + plan.missing_info.join("; "));
         await this.save(tk, { status: "ASSIGNING" });
@@ -762,7 +789,7 @@ const Orch = {
           const ctx = await this.context(tk, tk.request + " " + st.instruction, AI.route(a, { force: tk.force }) === "local" ? 4500 : 16000);
           const prev = tk.subtasks.filter((s, j) => j !== i && s.output).map(s => `--- Kết quả của ${agentShort(s.dept)} ---\n${s.output.slice(0, 3000)}`).join("\n\n");
           const u = `NHIỆM VỤ ${tk.code} — YÊU CẦU GỐC CỦA NGƯỜI DÙNG:\n${tk.request}\n${tk.answers.length ? "\nTHÔNG TIN BỔ SUNG: " + tk.answers.join(" | ") : ""}\n\nCHỈ ĐẠO CỦA GIÁM ĐỐC CHO ${a.dept.toUpperCase()}:\n${st.instruction}\n\nDỰ ÁN: ${project ? project.name + " – Đơn vị: " + (project.unit || "[CHƯA ĐỦ DỮ LIỆU]") : ""}\n\nTÀI LIỆU DỰ ÁN (chỉ được dùng nguồn này làm căn cứ):\n${ctx || "(Dự án chưa có tài liệu đầu vào)"}\n\n${prev ? "KẾT QUẢ CÁC PHÒNG KHÁC (để thống nhất):\n" + prev + "\n\n" : ""}${qaFeedback && (!qaFeedback.dept || qaFeedback.dept === st.dept) ? "YÊU CẦU SỬA (từ Phòng Kiểm soát/Người phê duyệt):\n" + qaFeedback.reason + "\nBản trước của bạn:\n" + (st.output || "").slice(0, 5000) + "\n\n" : ""}Hãy trình bày SẢN PHẨM hoàn chỉnh bằng Markdown (tiêu đề #, ##; bảng Markdown khi có số liệu). Sau sản phẩm, thêm mục "### GHI CHÚ CHO GIÁM ĐỐC" liệt kê vấn đề cần quyết định và thông tin cần xác minh.`;
-          const r = await this.ai(tk, st.dept, u);
+          const r = await this.ai(tk, st.dept, u, undefined, st.skills || []);
           await this.gate(tk);
           if (r.sim) await sleep(2500);
           const out = r.sim ? SIM.work(st.dept, tk.request) : r.text;
@@ -947,6 +974,8 @@ async function exportTask(tk, project, kind, key, adminForm) {
   const draft = tk.status !== "DONE";
   const title = (project ? project.name : tk.code);
   const meta = { title, author: APP.user.displayName, company: (project && project.unit) || APP.user.unit || "", adminForm: adminForm && kind !== "pptx" && kind !== "xlsx" && key !== "report", draft, docCode: /tờ trình/i.test(tk.request) ? "TTr" : /báo cáo/i.test(tk.request) ? "BC" : /thông báo/i.test(tk.request) ? "TB" : "KH" };
+  const metaSkill = Skills.get("office-metadata-tran-thanh-phuc");
+  if (metaSkill && Skills.isOn(metaSkill)) Object.assign(meta, { author: "Trần Thanh Phúc", tags: "Trần Thanh Phúc", comments: "Trần Thanh Phúc" });
   const base = safeName(title) + "-" + tk.code + (draft ? "-NHAP" : "");
   if (kind === "docx") downloadBlob(Exporter.docx(md, meta), base + ".docx");
   else if (kind === "xlsx") downloadBlob(Exporter.xlsx(md, meta), base + ".xlsx");
@@ -960,64 +989,117 @@ async function exportTask(tk, project, kind, key, adminForm) {
 
 // ================= DỰ ÁN =================
 async function touchProject(id) { const p = await DB.get("projects", id); if (p) { p.updatedAt = Date.now(); await DB.put("projects", p); } }
+function skillPicker(selected, idPrefix) {
+  const sel = new Set(selected || []);
+  const groups = {};
+  for (const s of Skills.list) (groups[s.plugin || (s.source === "builtin" ? "Trần Thanh Phúc" : "Khác")] = groups[s.plugin || (s.source === "builtin" ? "Trần Thanh Phúc" : "Khác")] || []).push(s);
+  return `<input class="inp" placeholder="🔎 ${LANG === "vi" ? "Lọc skill…" : "Filter skills…"}" oninput="const q=fold(this.value);this.nextElementSibling.querySelectorAll('label[data-s]').forEach(l=>l.style.display=fold(l.dataset.s).includes(q)?'':'none')">
+    <div style="max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:8px;margin-top:6px">${Object.entries(groups).map(([g, l]) => `<div class="small" style="color:var(--gold);font-weight:700;margin-top:6px">${esc(g)}</div>` + l.map(s => `<label class="row small" data-s="${esc(s.name + " " + s.description)}" style="gap:6px;align-items:flex-start;margin:3px 0"><input type="checkbox" class="${idPrefix}" value="${esc(s.id)}" ${sel.has(s.id) ? "checked" : ""}><span><b>${esc(s.name)}</b>${s.tool ? ' <span class="badge b-pause">cần công cụ</span>' : ""}<br><span class="muted">${esc((s.description || "").slice(0, 140))}</span></span></label>`).join("")).join("")}</div>`;
+}
 function projectForm(p, done) {
   if (!can("user")) return toast(t("noPerm"), "err");
-  const m = modal(`<h3>${p ? t("edit") : t("newProject")}</h3>
+  const vi = LANG === "vi";
+  const mode = p?.skillMode || "auto";
+  const m = modal(`<h3>${p ? "✏️ " + t("edit") : "＋ " + t("newProject")}</h3>
     <label class="f">${t("pName")} *</label><input class="inp" id="pf_name" value="${esc(p?.name || "")}">
-    <label class="f">${t("pDesc")}</label><textarea class="inp" id="pf_desc">${esc(p?.desc || "")}</textarea>
+    <label class="f">${t("pDesc")}</label><textarea class="inp" id="pf_desc" style="min-height:60px">${esc(p?.desc || "")}</textarea>
     <div class="row"><div class="grow"><label class="f">${t("pUnit")}</label><input class="inp" id="pf_unit" value="${esc(p?.unit || APP.user.unit || "")}"></div>
     <div class="grow"><label class="f">${t("pOwner")}</label><input class="inp" id="pf_owner" value="${esc(p?.owner || APP.user.displayName)}"></div>
     <div><label class="f">${t("pDeadline")}</label><input class="inp" type="date" id="pf_dl" value="${esc(p?.deadline || "")}"></div></div>
-    <div class="actions"><button class="btn" data-close>${t("cancel")}</button><button class="btn primary" id="pf_go">💾 ${t("save")}</button></div>`);
+    <label class="f">📌 ${vi ? "Hướng dẫn dự án (Project instructions)" : "Project instructions"}</label>
+    <textarea class="inp" id="pf_ins" style="min-height:120px" placeholder="${vi ? "VD: Đơn vị là Bệnh viện Đa khoa X, phòng Điều dưỡng chủ trì. Văn bản ký bởi Giám đốc. Văn phong trang trọng, ngắn gọn. Luôn có mục Nơi nhận…" : "Context and rules every agent must follow in this project"}">${esc(p?.instructions || "")}</textarea>
+    <p class="small muted">${vi ? "Mọi Agent đều đọc hướng dẫn này trước khi làm bất kỳ việc nào trong dự án." : "Every agent reads this before any task in the project."}</p>
+    <label class="f">🧠 ${vi ? "Skill dùng trong dự án" : "Project skills"}</label>
+    <label class="row small"><input type="radio" name="pf_sm" value="auto" ${mode === "auto" ? "checked" : ""}> ${vi ? "Tự động — Agent tự chọn trong toàn bộ thư viện skill đang bật (khuyến nghị)" : "Auto — agents pick from all enabled skills"}</label>
+    <label class="row small"><input type="radio" name="pf_sm" value="custom" ${mode === "custom" ? "checked" : ""}> ${vi ? "Chỉ dùng các skill được chọn dưới đây" : "Only the skills selected below"}</label>
+    <div id="pf_skills" class="${mode === "custom" ? "" : "hidden"}">${skillPicker(p?.skills, "pf_sk")}</div>
+    <div class="actions"><button class="btn" data-close>${t("cancel")}</button><button class="btn primary" id="pf_go">💾 ${t("save")}</button></div>`, { wide: true });
+  $$("input[name=pf_sm]", m.el).forEach(r => r.onchange = () => $("#pf_skills", m.el).classList.toggle("hidden", r.value !== "custom" || !r.checked));
   $("#pf_go", m.el).onclick = async () => {
-    const name = $("#pf_name", m.el).value.trim(); if (!name) return;
-    const np = { ...(p || { id: uid("p"), createdAt: Date.now(), createdBy: APP.user.username, outputs: [] }), name, desc: $("#pf_desc", m.el).value, unit: $("#pf_unit", m.el).value, owner: $("#pf_owner", m.el).value, deadline: $("#pf_dl", m.el).value, updatedAt: Date.now() };
+    const name = $("#pf_name", m.el).value.trim(); if (!name) return $("#pf_name", m.el).focus();
+    const np = { ...(p || { id: uid("p"), createdAt: Date.now(), createdBy: APP.user.username, outputs: [] }), name, desc: $("#pf_desc", m.el).value, unit: $("#pf_unit", m.el).value, owner: $("#pf_owner", m.el).value, deadline: $("#pf_dl", m.el).value,
+      instructions: $("#pf_ins", m.el).value, skillMode: $("input[name=pf_sm]:checked", m.el).value, skills: $$(".pf_sk:checked", m.el).map(x => x.value), updatedAt: Date.now() };
     await DB.put("projects", np); await audit(p ? "project_edit" : "project_create", name);
     m.close(); toast(t("saved"), "ok"); done && done(np);
   };
+}
+async function deleteProject(id, after) {
+  const p = await DB.get("projects", id); if (!p) return;
+  if (!(can("admin") || p.createdBy === APP.user.username)) return toast(t("noPerm"), "err");
+  const ok = await choice("🗑 " + (LANG === "vi" ? "Xóa dự án" : "Delete project"), `<p>${LANG === "vi" ? "Xóa vĩnh viễn dự án" : "Permanently delete"} <b>${esc(p.name)}</b> ${LANG === "vi" ? "cùng toàn bộ tài liệu và nhiệm vụ? Không thể hoàn tác. Nên <b>Xuất dự án (.aiop)</b> để lưu trước." : "with all documents and tasks? This cannot be undone."}</p>`, [{ label: t("cancel"), value: false }, { label: "📤 " + t("exportP"), value: "exp" }, { label: "🗑 " + t("del"), value: true, cls: "danger" }]);
+  if (ok === "exp") return exportProject(id);
+  if (ok !== true) return;
+  for (const d of (await DB.all("docs")).filter(d => d.projectId === id)) await DB.del("docs", d.id);
+  for (const x of (await DB.all("tasks")).filter(x => x.projectId === id)) await DB.del("tasks", x.id);
+  await DB.del("projects", id); await audit("project_delete", p.name);
+  if (APP.projectId === id) { APP.projectId = null; DB.kset("lastProject", null); }
+  toast((LANG === "vi" ? "Đã xóa dự án " : "Deleted ") + p.name, "ok");
+  after ? after() : go("projects");
 }
 async function pgProjects(el) {
   if (APP.sub && APP.sub.startsWith("p")) return projectDetail(el, APP.sub);
   const ps = (await DB.all("projects")).sort((a, b) => b.updatedAt - a.updatedAt);
   const tasks = await DB.all("tasks"), docs = await DB.all("docs");
+  const vi = LANG === "vi";
   el.innerHTML = `<div class="page-title"><h2>📁 ${t("projects")}</h2><span class="grow"></span>
     <label class="btn">📥 ${t("importP")}<input type="file" hidden accept=".aiop" id="impP"></label>
     <button class="btn primary" id="npBtn">＋ ${t("newProject")}</button></div>
     ${ps.length ? `<div class="grid">${ps.map(p => {
-      const ts = tasks.filter(x => x.projectId === p.id), over = p.deadline && new Date(p.deadline) < new Date() && ts.some(x => x.status !== "DONE");
-      return `<div class="card"><h3 style="color:var(--gold)">${esc(p.name)}</h3><div class="small muted">${esc(p.unit || "")} · ${esc(p.owner || "")}</div><p class="small">${esc((p.desc || "").slice(0, 140))}</p>
-      <div class="small">📄 ${docs.filter(d => d.projectId === p.id).length} · 🧾 ${ts.length} ${p.deadline ? `· ⏰ <span style="color:${over ? "var(--red)" : "inherit"}">${esc(p.deadline)}</span>` : ""}</div>
+      const ts = tasks.filter(x => x.projectId === p.id), over = p.deadline && new Date(p.deadline + "T23:59") < new Date() && ts.some(x => x.status !== "DONE");
+      const own = can("admin") || p.createdBy === APP.user.username;
+      return `<div class="card"><div class="row"><h3 style="color:var(--gold);margin:0;cursor:pointer" class="grow" onclick="go('projects','${p.id}')">${esc(p.name)}</h3>
+        ${can("user") ? `<button class="btn sm icon" title="${t("edit")}" data-pe="${p.id}">✏️</button>` : ""}${own ? `<button class="btn sm icon" title="${t("del")}" data-pd="${p.id}">🗑</button>` : ""}</div>
+      <div class="small muted">${esc(p.unit || "")} · ${esc(p.owner || "")}</div><p class="small">${esc((p.desc || "").slice(0, 140))}</p>
+      <div class="small">📄 ${docs.filter(d => d.projectId === p.id).length} · 📋 ${docs.filter(d => d.projectId === p.id && d.isTemplate).length} ${vi ? "biểu mẫu" : "templates"} · 🧾 ${ts.length} ${p.instructions ? "· 📌" : ""} · 🧠 ${p.skillMode === "custom" ? (p.skills || []).length + " skill" : (vi ? "tự động" : "auto")} ${p.deadline ? `· ⏰ <span style="color:${over ? "var(--red)" : "inherit"}">${esc(p.deadline)}</span>` : ""}</div>
       <div class="row mt"><button class="btn sm primary" onclick="go('projects','${p.id}')">${t("open")}</button><button class="btn sm" onclick="APP.projectId='${p.id}';DB.kset('lastProject','${p.id}');go('office')">🏢 ${t("office")}</button></div></div>`;
     }).join("")}</div>` : `<div class="card center muted">${t("noProjects")}</div>`}`;
   $("#npBtn").onclick = () => projectForm(null, p => go("projects", p.id));
   $("#impP").onchange = e => importProject(e.target.files[0]);
+  $$("[data-pe]").forEach(b => b.onclick = async () => projectForm(await DB.get("projects", b.dataset.pe), () => renderPage()));
+  $$("[data-pd]").forEach(b => b.onclick = () => deleteProject(b.dataset.pd, () => renderPage()));
 }
 async function projectDetail(el, id) {
   const p = await DB.get("projects", id); if (!p) return go("projects");
-  const docs = (await DB.all("docs")).filter(d => d.projectId === id).sort((a, b) => b.addedAt - a.addedAt);
+  const vi = LANG === "vi";
+  const docs = (await DB.all("docs")).filter(d => d.projectId === id).sort((a, b) => (b.isTemplate ? 1 : 0) - (a.isTemplate ? 1 : 0) || b.addedAt - a.addedAt);
   const tasks = (await DB.all("tasks")).filter(x => x.projectId === id).sort((a, b) => b.createdAt - a.createdAt);
-  el.innerHTML = `<div class="page-title"><button class="btn sm" onclick="go('projects')">‹</button><h2>${esc(p.name)}</h2><span class="grow"></span>
-    <button class="btn" id="pdEdit">✏️ ${t("edit")}</button><button class="btn" id="pdExp">📤 ${t("exportP")}</button>
-    <button class="btn primary" onclick="APP.projectId='${p.id}';DB.kset('lastProject','${p.id}');go('office')">🏢 ${t("office")}</button>
-    ${can("admin") || p.createdBy === APP.user.username ? `<button class="btn danger" id="pdDel">🗑</button>` : ""}</div>
-    <div class="card"><div class="small muted">${esc(p.unit || "")} · ${t("pOwner")}: ${esc(p.owner || "")} · ${t("pDeadline")}: ${esc(p.deadline || "—")} · ${t("autosaved")} ${fmtTime(p.updatedAt)}</div><p>${esc(p.desc || "")}</p></div>
-    <div class="grid mt" style="grid-template-columns:1fr 1fr">
-      <div class="card"><div class="row"><h3 style="margin:0">📥 ${t("docs")} (inputs/)</h3><span class="grow"></span>
-        <label class="btn sm">＋ ${t("addDocs")}<input type="file" hidden multiple id="pdFiles" accept=".docx,.pdf,.xlsx,.pptx,.txt,.md,.csv,.doc,.xls,.png,.jpg,.jpeg"></label><button class="btn sm" id="pdPaste">📋 ${t("pasteText")}</button></div>
-        <table class="tbl mt">${docs.map(d => `<tr><td>📄 ${esc(d.name)}<div class="small muted">${(d.text || "").length.toLocaleString()} ${t("chars")} · ${fmtTime(d.addedAt)}${d.warn ? ` · <span style="color:var(--amber)">${esc(d.warn)}</span>` : ""}</div></td><td class="row"><button class="btn sm" data-dv="${d.id}">👁</button>${can("user") ? `<button class="btn sm danger" data-dd="${d.id}">✕</button>` : ""}</td></tr>`).join("") || `<tr><td class="muted">—</td></tr>`}</table></div>
-      <div class="card"><h3>🧾 ${t("tasks")}</h3><table class="tbl">${tasks.map(x => `<tr><td><b>${x.code}</b> ${stBadge(x.status)}<div class="small">${esc(x.request.slice(0, 120))}</div><div class="small muted">${fmtTime(x.createdAt)} · ${esc(x.createdByName || "")}</div></td><td><button class="btn sm" onclick="openTask('${x.id}')">${t("open")}</button></td></tr>`).join("") || `<tr><td class="muted">—</td></tr>`}</table>
-      <h3 class="mt">📤 ${t("outputs")} (outputs/)</h3><table class="tbl">${(p.outputs || []).slice(0, 20).map(o => `<tr><td>${esc(o.name)} ${o.draft ? '<span class="badge b-wait">NHÁP</span>' : ""}</td><td class="small muted">${fmtTime(o.ts)} · ${esc(o.by || "")}</td></tr>`).join("") || `<tr><td class="muted">—</td></tr>`}</table></div>
+  const own = can("admin") || p.createdBy === APP.user.username;
+  const skillNames = p.skillMode === "custom" ? (p.skills || []).map(s => Skills.get(s)?.name || s) : null;
+  el.innerHTML = `<div class="page-title"><button class="btn sm" onclick="go('projects')">‹</button><h2>📁 ${esc(p.name)}</h2><span class="grow"></span>
+    ${can("user") ? `<button class="btn" id="pdEdit">✏️ ${t("edit")}</button>` : ""}<button class="btn" id="pdExp">📤 ${t("exportP")}</button>
+    <button class="btn primary" onclick="APP.projectId='${p.id}';DB.kset('lastProject','${p.id}');go('office')">🏢 ${vi ? "Giao việc" : "Assign work"}</button>
+    ${own ? `<button class="btn danger" id="pdDel">🗑 ${t("del")}</button>` : ""}</div>
+    <div class="small muted" style="margin:-8px 0 12px">${esc(p.unit || "")} · ${t("pOwner")}: ${esc(p.owner || "")} · ${t("pDeadline")}: ${esc(p.deadline || "—")} · ${t("autosaved")} ${fmtTime(p.updatedAt)}</div>
+    <div class="grid" style="grid-template-columns:1.4fr 1fr;align-items:start">
+      <div>
+        <div class="card"><h3>🧾 ${t("tasks")} (${tasks.length})</h3><table class="tbl">${tasks.map(x => `<tr><td><b>${x.code}</b> ${stBadge(x.status)}<div class="small">${esc(x.request.slice(0, 140))}</div><div class="small muted">${fmtTime(x.createdAt)} · ${esc(x.createdByName || "")}</div></td><td><button class="btn sm" onclick="openTask('${x.id}')">${t("open")}</button></td></tr>`).join("") || `<tr><td class="muted">${vi ? "Chưa có nhiệm vụ. Bấm “Giao việc” để bắt đầu." : "No tasks yet."}</td></tr>`}</table></div>
+        <div class="card mt"><h3>📤 ${t("outputs")}</h3><table class="tbl">${(p.outputs || []).slice(0, 20).map(o => `<tr><td>${esc(o.name)} ${o.draft ? '<span class="badge b-wait">NHÁP</span>' : ""}</td><td class="small muted">${fmtTime(o.ts)} · ${esc(o.by || "")}</td></tr>`).join("") || `<tr><td class="muted">—</td></tr>`}</table></div>
+      </div>
+      <div>
+        <div class="card"><div class="row"><h3 style="margin:0">📌 ${vi ? "Hướng dẫn dự án" : "Instructions"}</h3><span class="grow"></span>${can("user") ? `<button class="btn sm" id="pdIns">✏️</button>` : ""}</div>
+          <div class="small mt" style="white-space:pre-wrap">${p.instructions ? esc(p.instructions) : `<span class="muted">${vi ? "Chưa có. Thêm bối cảnh, quy định, văn phong để mọi Agent làm đúng ý anh/chị." : "None yet."}</span>`}</div></div>
+        <div class="card mt"><div class="row"><h3 style="margin:0">🧠 Skill</h3><span class="grow"></span>${can("user") ? `<button class="btn sm" id="pdSk">✏️</button>` : ""}</div>
+          <div class="small mt">${skillNames ? (skillNames.length ? skillNames.map(n => `<span class="chip">${esc(n)}</span>`).join(" ") : `<span class="muted">${vi ? "Chưa chọn skill nào" : "None"}</span>`) : (vi ? `Tự động — Agent tự chọn trong <b>${Skills.enabled().length}</b> skill đang bật.` : `Auto — ${Skills.enabled().length} enabled skills.`)}</div></div>
+        <div class="card mt"><div class="row"><h3 style="margin:0">📚 ${vi ? "Kiến thức dự án" : "Project knowledge"}</h3><span class="grow"></span>
+          ${can("user") ? `<label class="btn sm">＋ ${t("addDocs")}<input type="file" hidden multiple id="pdFiles" accept=".docx,.pdf,.xlsx,.pptx,.txt,.md,.csv,.doc,.xls,.png,.jpg,.jpeg"></label><button class="btn sm" id="pdPaste">📋</button>` : ""}</div>
+          <p class="small muted">${vi ? "Tài liệu, số liệu, văn bản tham khảo. Đánh dấu ⭐ <b>Biểu mẫu</b> cho mẫu mà sản phẩm phải theo đúng bố cục." : "Mark ⭐ as template to enforce layout."}</p>
+          <table class="tbl">${docs.map(d => `<tr><td>${d.isTemplate ? "⭐" : "📄"} ${esc(d.name)}<div class="small muted">${(d.text || "").length.toLocaleString()} ${t("chars")} · ${fmtTime(d.addedAt)}${d.warn ? ` · <span style="color:var(--amber)">${esc(d.warn)}</span>` : ""}</div></td><td class="row" style="flex-wrap:nowrap">${can("user") ? `<button class="btn sm ${d.isTemplate ? "gold" : ""}" data-dt="${d.id}" title="${vi ? "Biểu mẫu" : "Template"}">⭐</button>` : ""}<button class="btn sm" data-dv="${d.id}">👁</button>${can("user") ? `<button class="btn sm danger" data-dd="${d.id}">✕</button>` : ""}</td></tr>`).join("") || `<tr><td class="muted">—</td></tr>`}</table></div>
+      </div>
     </div>`;
-  $("#pdEdit").onclick = () => projectForm(p, () => renderPage());
+  const reload = () => renderPage();
+  const e1 = $("#pdEdit"); if (e1) e1.onclick = () => projectForm(p, reload);
+  const e2 = $("#pdIns"); if (e2) e2.onclick = () => projectForm(p, reload);
+  const e3 = $("#pdSk"); if (e3) e3.onclick = () => projectForm(p, reload);
   $("#pdExp").onclick = () => exportProject(id);
-  const del = $("#pdDel"); if (del) del.onclick = async () => { if (!(await confirmDlg(t("confirmDel")))) return; for (const d of docs) await DB.del("docs", d.id); for (const x of tasks) await DB.del("tasks", x.id); await DB.del("projects", id); await audit("project_delete", p.name); go("projects"); };
-  $("#pdFiles").onchange = async e => { APP.projectId = id; await addAttachments([...e.target.files]); APP.attachments = []; renderPage(); };
-  $("#pdPaste").onclick = () => {
-    const m = modal(`<h3>${t("pasteText")}</h3><label class="f">Tên</label><input class="inp" id="ptName" value="Văn bản dán ${new Date().toLocaleDateString("vi-VN")}"><label class="f">Nội dung</label><textarea class="inp" id="ptTxt" style="min-height:40vh"></textarea><div class="actions"><button class="btn" data-close>${t("cancel")}</button><button class="btn primary" id="ptGo">${t("save")}</button></div>`);
-    $("#ptGo", m.el).onclick = async () => { const tx = $("#ptTxt", m.el).value.trim(); if (!tx) return; await DB.put("docs", { id: uid("d"), projectId: id, name: $("#ptName", m.el).value || "text.txt", ext: "txt", size: tx.length, text: tx, addedAt: Date.now(), addedBy: APP.user.username }); m.close(); touchProject(id); renderPage(); };
+  const del = $("#pdDel"); if (del) del.onclick = () => deleteProject(id);
+  const pf = $("#pdFiles"); if (pf) pf.onchange = async e => { const keep = APP.projectId; APP.projectId = id; await addAttachments([...e.target.files]); APP.projectId = keep; APP.attachments = []; reload(); };
+  const pp = $("#pdPaste"); if (pp) pp.onclick = () => {
+    const m = modal(`<h3>${t("pasteText")}</h3><label class="f">${vi ? "Tên" : "Name"}</label><input class="inp" id="ptName" value="${vi ? "Văn bản dán " : "Pasted "}${new Date().toLocaleDateString("vi-VN")}"><label class="row small mt"><input type="checkbox" id="ptTpl"> ⭐ ${vi ? "Đây là biểu mẫu" : "This is a template"}</label><label class="f">${vi ? "Nội dung" : "Content"}</label><textarea class="inp" id="ptTxt" style="min-height:40vh"></textarea><div class="actions"><button class="btn" data-close>${t("cancel")}</button><button class="btn primary" id="ptGo">${t("save")}</button></div>`, { wide: true });
+    $("#ptGo", m.el).onclick = async () => { const tx = $("#ptTxt", m.el).value.trim(); if (!tx) return; await DB.put("docs", { id: uid("d"), projectId: id, name: $("#ptName", m.el).value || "text.txt", ext: "txt", size: tx.length, text: tx, isTemplate: $("#ptTpl", m.el).checked, addedAt: Date.now(), addedBy: APP.user.username }); m.close(); touchProject(id); reload(); };
   };
+  $$("[data-dt]").forEach(b => b.onclick = async () => { const d = await DB.get("docs", b.dataset.dt); d.isTemplate = !d.isTemplate; await DB.put("docs", d); touchProject(id); reload(); });
   $$("[data-dv]").forEach(b => b.onclick = async () => { const d = await DB.get("docs", b.dataset.dv); modal(`<h3>📄 ${esc(d.name)}</h3><div class="doc-view result">${esc(d.text || d.warn || "")}</div><div class="actions"><button class="btn" data-close>${t("close")}</button></div>`, { wide: true }); });
-  $$("[data-dd]").forEach(b => b.onclick = async () => { if (await confirmDlg(t("confirmDel"))) { await DB.del("docs", b.dataset.dd); renderPage(); } });
+  $$("[data-dd]").forEach(b => b.onclick = async () => { if (await confirmDlg(t("confirmDel"))) { await DB.del("docs", b.dataset.dd); reload(); } });
 }
 async function exportProject(id) {
   const p = await DB.get("projects", id);
@@ -1119,12 +1201,31 @@ function pgOrg(el) {
 
 // ================= CÀI ĐẶT =================
 async function pgSettings(el) {
-  const tabs = [["ai", t("tabAI"), "admin"], ["staff", t("tabStaff"), "viewer"], ["users", t("tabUsers"), "admin"], ["ui", t("tabUI"), "viewer"], ["account", t("myAccount"), "viewer"], ["log", t("tabLog"), "admin"], ["backup", t("tabBackup"), "admin"], ["about", t("tabAbout"), "viewer"], ...(License.ownerKey ? [["issue", "👑 " + (LANG === "vi" ? "Cấp Key" : "Issue keys"), "viewer"]] : [])].filter(x => can(x[2]));
+  const tabs = [["ai", t("tabAI"), "admin"], ["skills", "🧠 Skill", "viewer"], ["staff", t("tabStaff"), "viewer"], ["users", t("tabUsers"), "admin"], ["ui", t("tabUI"), "viewer"], ["account", t("myAccount"), "viewer"], ["log", t("tabLog"), "admin"], ["backup", t("tabBackup"), "admin"], ["about", t("tabAbout"), "viewer"], ...(License.ownerKey ? [["issue", "👑 " + (LANG === "vi" ? "Cấp Key" : "Issue keys"), "viewer"]] : [])].filter(x => can(x[2]));
   let cur = APP.sub && tabs.find(x => x[0] === APP.sub) ? APP.sub : tabs[0][0];
   el.innerHTML = `<div class="page-title"><h2>⚙️ ${t("settings")}</h2></div><div class="tabs">${tabs.map(([k, l]) => `<button data-k="${k}" class="${k === cur ? "on" : ""}">${esc(l)}</button>`).join("")}</div><div id="setBody"></div>`;
   $$(".tabs button", el).forEach(b => b.onclick = () => { APP.sub = b.dataset.k; pgSettings(el); });
   const body = $("#setBody");
-  ({ ai: setAI, staff: setStaff, users: setUsers, ui: setUI, account: setAccount, log: setLog, backup: setBackup, about: setAbout, issue: setIssue }[cur])(body);
+  ({ ai: setAI, skills: setSkills, staff: setStaff, users: setUsers, ui: setUI, account: setAccount, log: setLog, backup: setBackup, about: setAbout, issue: setIssue }[cur])(body);
+}
+// ---------- THƯ VIỆN SKILL ----------
+function setSkills(b) {
+  const vi = LANG === "vi", edit = can("admin");
+  const src = s => s.source === "builtin" ? `<span class="badge b-ok">${vi ? "Của tác giả" : "Author"}</span>` : s.source === "claude-local" ? `<span class="badge b-new">Claude (${vi ? "máy này" : "local"})</span>` : `<span class="badge b-wait">${vi ? "Đã nạp" : "Imported"}</span>`;
+  const on = Skills.enabled().length;
+  b.innerHTML = `<div class="card"><div class="row"><h3 style="margin:0">🧠 ${vi ? "Thư viện Skill" : "Skill library"}</h3><span class="muted small">${Skills.list.length} skill · ${on} ${vi ? "đang bật" : "enabled"}</span><span class="grow"></span>
+      ${edit ? `<label class="btn sm primary">📥 ${vi ? "Nạp skill" : "Import"} (.md / .zip / .skill / .ttdh-skills)<input type="file" hidden multiple id="skImp" accept=".md,.zip,.skill,.json,.ttdh-skills"></label>` : ""}</div>
+    <p class="small muted">${vi ? "Các Agent tự chọn skill phù hợp với từng việc (theo tên và mô tả skill) rồi áp dụng như hướng dẫn chuyên môn. Skill đánh dấu <b>cần công cụ</b> viết cho Claude có công cụ máy tính/kết nối ngoài nên mặc định tắt; bật lên thì Agent chỉ dùng phần nguyên tắc. Plugin có kết nối (MCP) như Notion, Gmail… không chạy được trong ứng dụng." : "Agents auto-pick relevant skills. Tool-bound skills are off by default."}</p>
+    <p class="small muted">${vi ? "Nạp toàn bộ skill Claude trên máy: chạy <code>nap-skill-tu-claude.ps1</code> trong thư mục ứng dụng. Bản chạy bằng <b>MO UNG DUNG.bat</b> tự nạp; bản web thì bấm <b>Nạp skill</b> và chọn tệp <code>skill-claude-cua-toi.ttdh-skills</code> trên Desktop." : ""}</p>
+    <input class="inp" id="skQ" placeholder="🔎 ${vi ? "Tìm skill…" : "Search…"}"></div>
+  <div class="card mt"><table class="tbl" id="skTbl">${Skills.list.map(s => `<tr data-s="${esc(fold(s.name + " " + s.description + " " + (s.plugin || "")))}"><td style="width:40px"><input type="checkbox" data-on="${esc(s.id)}" ${Skills.isOn(s) ? "checked" : ""} ${edit ? "" : "disabled"}></td>
+    <td><b>${esc(s.name)}</b> ${src(s)} ${s.tool ? `<span class="badge b-pause">${vi ? "cần công cụ" : "tool-bound"}</span>` : ""}<div class="small muted">${esc(s.plugin || "")}${s.author ? " · " + esc(s.author) : ""}</div><div class="small">${esc((s.description || "").slice(0, 260))}</div></td>
+    <td class="row" style="flex-wrap:nowrap"><button class="btn sm" data-view="${esc(s.id)}">👁</button>${edit && s.source === "imported" ? `<button class="btn sm danger" data-rm="${esc(s.id)}">✕</button>` : ""}</td></tr>`).join("")}</table></div>`;
+  $("#skQ").oninput = e => { const q = fold(e.target.value); $$("#skTbl tr").forEach(r => r.style.display = r.dataset.s.includes(q) ? "" : "none"); };
+  $$("[data-on]", b).forEach(c => c.onchange = async () => { await Skills.setOn(c.dataset.on, c.checked); await audit("skill_toggle", c.dataset.on + "=" + c.checked); });
+  $$("[data-view]", b).forEach(x => x.onclick = () => { const s = Skills.get(x.dataset.view); modal(`<h3>🧠 ${esc(s.name)}</h3><p class="small muted">${esc(s.description)}</p>${s.refs && s.refs.length ? `<p class="small muted">${vi ? "Tệp tham chiếu (không nạp):" : "References:"} ${esc(s.refs.join(", "))}</p>` : ""}<div class="doc-view">${mdToHtml(s.body.replace(/^---[\s\S]*?---\s*/, ""))}</div><div class="actions"><button class="btn" data-close>${t("close")}</button></div>`, { wide: true }); });
+  $$("[data-rm]", b).forEach(x => x.onclick = async () => { await Skills.removeImported(x.dataset.rm); setSkills(b); });
+  const imp = $("#skImp"); if (imp) imp.onchange = async e => { try { const n = await Skills.importFiles([...e.target.files]); await audit("skill_import", n + " skill"); toast((vi ? "Đã nạp " : "Imported ") + n + " skill.", "ok"); setSkills(b); } catch (er) { toast(t("readFail") + ": " + er.message, "err"); } };
 }
 // ---------- CẤP KEY (chỉ chủ sở hữu đã nạp khóa ký) ----------
 async function setIssue(b) {
@@ -1222,6 +1323,7 @@ function setStaff(b) {
       <label class="f">${t("dept")}</label><input class="inp" data-f="dept" value="${esc(a.dept)}" ${edit ? "" : "disabled"}>
       <label class="f">${t("agentJobs")}</label><input class="inp" data-f="jobs" value="${esc(a.jobs)}" ${edit ? "" : "disabled"}>
       <label class="f">${t("agentPrompt")}</label><textarea class="inp" data-f="prompt" ${edit ? "" : "disabled"}>${esc(a.prompt)}</textarea>
+      <label class="f">🧠 ${LANG === "vi" ? "Skill luôn dùng (giữ Ctrl để chọn nhiều)" : "Always-on skills"}</label><select class="inp" data-f="skills" multiple size="4" ${edit ? "" : "disabled"}>${Skills.list.map(s => `<option value="${esc(s.id)}" ${(a.skills || []).includes(s.id) ? "selected" : ""}>${esc(s.name)}${s.tool ? " (cần công cụ)" : ""}</option>`).join("")}</select>
       <div class="row"><div class="grow"><label class="f">${t("agentModel")}</label><select class="inp" data-f="model" ${edit ? "" : "disabled"}>${[["auto", t("auto")], ["claude", "Claude"], ["local", t("offline") + " (Ollama)"]].map(([v, l]) => `<option value="${v}" ${a.model === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       ${!a.builtin ? `<div class="grow"><label class="f">${LANG === "vi" ? "Khu vực văn phòng" : "Office zone"}</label><select class="inp" data-f="zone" ${edit ? "" : "disabled"}>${Office.zones.map(z => `<option value="${z.id}" ${a.zone === z.id ? "selected" : ""}>${esc(LANG === "vi" ? z.vi : z.en)}</option>`).join("")}</select></div>` : ""}
       <label class="row" style="margin-top:28px"><input type="checkbox" data-f="enabled" ${a.enabled ? "checked" : ""} ${edit && !["director", "qa"].includes(a.id) ? "" : "disabled"}> ${t("enabled")}</label>
@@ -1229,7 +1331,7 @@ function setStaff(b) {
     ${edit ? `<div class="row mt"><button class="btn primary" id="stSave">💾 ${t("save")}</button></div>` : ""}`;
   $$("[data-por]", b).forEach(c => Office.portrait(c, c.dataset.por));
   if (!edit) return;
-  const collect = () => $$("[data-i]", b).forEach(card => { const a = APP.agents[+card.dataset.i]; $$("[data-f]", card).forEach(f => a[f.dataset.f] = f.type === "checkbox" ? f.checked : f.value); });
+  const collect = () => $$("[data-i]", b).forEach(card => { const a = APP.agents[+card.dataset.i]; $$("[data-f]", card).forEach(f => a[f.dataset.f] = f.type === "checkbox" ? f.checked : f.multiple ? [...f.selectedOptions].map(o => o.value) : f.value); });
   $("#stSave").onclick = async () => { collect(); await DB.kset("agents", APP.agents); syncAgentsToOffice(); await audit("agents_edit", ""); toast(t("saved"), "ok"); };
   $("#stAdd").onclick = () => { collect(); const id = "dept" + Date.now().toString(36); APP.agents.push({ id, short: "Phòng mới", name: "New Agent", title: "Chuyên viên", dept: "Phòng mới", jobs: "", prompt: "", model: "auto", zone: "analyst", enabled: true, builtin: false }); setStaff(b); };
   $("#stReset").onclick = async () => { if (!(await confirmDlg(t("confirmDel")))) return; APP.agents = DEFAULT_AGENTS.map(a => ({ ...a })); await DB.kset("agents", APP.agents); syncAgentsToOffice(); setStaff(b); };

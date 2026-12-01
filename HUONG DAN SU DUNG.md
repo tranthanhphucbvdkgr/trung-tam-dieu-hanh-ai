@@ -41,6 +41,26 @@ Văn phòng AI Agent: Giám đốc AI tiếp nhận yêu cầu, phân công cho 
 4. Theo dõi văn phòng làm việc: Giám đốc đi giao việc, phòng ban sáng đèn, nhân viên gõ máy, chuyển hồ sơ, Phòng Kiểm soát rà soát.
 5. Khi có thông báo **Chờ phê duyệt**: bấm **Xem kết quả**. Ở đây bạn có thể đọc, chỉnh sửa, **Phê duyệt** hoặc **Yêu cầu sửa**, rồi xuất tệp.
 
+## 3b. Dự án (giống "Projects" trên Claude)
+Mỗi dự án có bốn phần:
+- **📌 Hướng dẫn dự án:** bối cảnh, quy định, văn phong, người ký… Mọi Agent đọc phần này trước khi làm bất kỳ việc nào trong dự án.
+- **📚 Kiến thức dự án:** tài liệu, số liệu, văn bản tham khảo. Bấm ⭐ để đánh dấu **Biểu mẫu**; sản phẩm sẽ trình bày theo đúng bố cục của biểu mẫu.
+- **🧠 Skill:** chọn *Tự động* (Agent tự chọn trong thư viện) hoặc chỉ định các skill được dùng.
+- **🧾 Nhiệm vụ** và **📤 Kết quả đã xuất.**
+
+Sửa dự án: nút ✏️ ở thẻ dự án, trang dự án, hoặc cạnh ô chọn dự án trong Văn phòng. Xóa dự án: nút 🗑 (ứng dụng nhắc xuất `.aiop` để lưu trước khi xóa).
+
+## 3c. Thư viện Skill (Cài đặt → 🧠 Skill)
+- **Skill của tác giả** (đóng gói sẵn): viết văn bản theo Nghị định 30, kiểm tra lỗi AI, viết như người, viết lách như người thật, xử lý PDF, prompt master, ghi thông tin tác giả cho tệp Office.
+- **Skill từ Claude trên máy:** chạy `nap-skill-tu-claude.ps1` (bấm chuột phải → *Run with PowerShell*). Bản `MO UNG DUNG.bat` tự nạp. Bản web: bấm **Nạp skill** và chọn tệp `skill-claude-cua-toi.ttdh-skills` trên Desktop. Các skill này có bản quyền của Anthropic và các bên khác, nên chỉ nằm trên máy, không đưa lên GitHub.
+- Nạp thêm skill bất kỳ: tệp `SKILL.md`, `.zip` hoặc `.skill`.
+- **Cách Agent dùng skill:**
+  - Mỗi phòng có skill mặc định (Hành chính dùng Nghị định 30; Kiểm soát dùng kiểm tra lỗi AI…).
+  - Khi dùng Claude, Giám đốc AI đọc danh mục skill và giao skill phù hợp cho từng phòng.
+  - Ngoài ra Agent tự chọn thêm theo nội dung việc.
+  - Skill đã dùng hiện ngay dưới mỗi nhiệm vụ.
+- Skill gắn nhãn **cần công cụ** (gọi lệnh máy tính, Notion, Gmail…) mặc định tắt vì ứng dụng không có các công cụ đó.
+
 ## 4. Kết nối AI (Cài đặt → AI)
 | Chế độ | Cách dùng |
 |---|---|

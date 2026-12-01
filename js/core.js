@@ -343,7 +343,7 @@ const Exporter = {
   coreXml(meta) {
     const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xesc(meta.title)}</dc:title><dc:creator>${xesc(meta.author)}</dc:creator><cp:lastModifiedBy>${xesc(meta.author)}</cp:lastModifiedBy><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`;
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xesc(meta.title)}</dc:title><dc:creator>${xesc(meta.author)}</dc:creator>${meta.tags ? `<cp:keywords>${xesc(meta.tags)}</cp:keywords>` : ""}${meta.comments ? `<dc:description>${xesc(meta.comments)}</dc:description>` : ""}<cp:lastModifiedBy>${xesc(meta.author)}</cp:lastModifiedBy><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`;
   },
   appXml(meta) {
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

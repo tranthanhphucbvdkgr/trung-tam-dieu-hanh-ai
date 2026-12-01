@@ -1,5 +1,8 @@
 # Dữ liệu người dùng: tài khoản, dự án, khóa API mã hóa, hồ sơ trình duyệt — KHÔNG đưa lên GitHub
 data/
+# Goi skill nap tu Claude tren may (co ban quyen cua Anthropic/ben thu ba) — chi dung cuc bo
+skills-local/
+*.ttdh-skills
 *.db
 *.sqlite
 .env
