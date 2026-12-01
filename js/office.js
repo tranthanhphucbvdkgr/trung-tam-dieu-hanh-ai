@@ -165,22 +165,22 @@ const Office = (() => {
     const c = { id, dept, vi, en, look: L(look), seatKey, seat, face, x: seat[0], y: seat[1], path: [], plan: [], anim: "sit", animT: 0, bubble: null, activity: "", history: [], dir: 1, back: false, idleNext: 2 + Math.random() * 8, ...extra };
     chars.push(c); return c;
   };
-  C("dir", "director", "Giám đốc AI", "AI Director", { hair: "short", hairC: "#22201e", top: "suit", topC: "#1d2c57", tie: "#c62f2f", pants: "#1b2238", glasses: true, crown: true }, "director", [15.5, 4.6], [0, -1], { boss: true });
-  C("sup", "supervisor", "Phó Giám đốc", "Deputy Director", { male: false, hair: "long", hairC: "#3a2418", top: "blazer", topC: "#8e2c48", pants: "#2c2230" }, "supervisor", [24.9, 4.6], [0, -1]);
-  C("adm1", "admin", "Trưởng phòng HC", "Admin head", { male: false, hair: "bun", hairC: "#2b1d16", top: "blazer", topC: "#2f6d8f", pants: "#263044" }, "admin0", [11.9, 12.5], [0, -1], { head: true });
-  C("adm2", "admin", "Nhân viên HC", "Admin staff", { male: false, hair: "long", hairC: "#5a3a24", top: "shirt", topC: "#f2a65a", pants: "#3b4a6b" }, "admin1", [14.9, 12.5], [0, -1]);
-  C("med1", "medical", "Bác sĩ", "Doctor", { hair: "old", hairC: "#cfcfcf", top: "blouse", topC: "#ffffff", pants: "#4a5a7a", old: true, glasses: true, steth: true, mirror: true }, "medical0", [21.9, 12.5], [0, -1], { head: true });
-  C("med2", "medical", "Điều dưỡng", "Nurse", { male: false, hair: "nurse", hairC: "#2a1c14", top: "scrubs", topC: "#9fd4f5", pants: "#9fd4f5" }, "medical1", [24.9, 12.5], [0, -1]);
-  C("ana", "analyst", "Chuyên viên phân tích", "Analyst", { hair: "short", hairC: "#1f1a17", top: "shirt", topC: "#4a8f5c", pants: "#2e3445", glasses: true }, "analyst0", [31.9, 12.5], [0, -1], { head: true, young: true });
-  C("tra", "training", "Giảng viên", "Trainer", { male: false, hair: "bun", hairC: "#40291c", top: "aodai", topC: "#7b4bc4", pants: "#efe7ff" }, "training0", [11.9, 21.5], [0, -1], { head: true });
-  C("me1", "media", "Truyền thông (nam)", "Media (male)", { hair: "spiky", hairC: "#2b2b2b", top: "hoodie", topC: "#ff7a45", pants: "#2d3a55" }, "media0", [21.9, 21.5], [0, -1], { head: true, young: true });
-  C("me2", "media", "Truyền thông (nữ)", "Media (female)", { male: false, hair: "pony", hairC: "#3b2414", top: "shirt", topC: "#e94f86", pants: "#33425f", bow: "#ff6fa8" }, "media1", [24.9, 21.5], [0, -1], { young: true });
-  C("qa", "qa", "Trưởng phòng Kiểm soát", "QA head", { hair: "short", hairC: "#1a1a1a", top: "suit", topC: "#3c4048", tie: "#24324f", pants: "#262a31", stern: true }, "qa", [32.9, 4.6], [0, -1], { head: true });
-  C("arc", "archive", "Nhân viên lưu trữ", "Archivist", { hair: "old", hairC: "#bdbdbd", top: "vest", topC: "#7a5a3c", pants: "#3e3a35", old: true, glasses: true }, "archive", [4.9, 16.6], [0, -1], { head: true });
-  C("sec", "security", "Bảo vệ", "Security guard", { hair: "cap", hairC: "#1b2b52", top: "uniform", topC: "#3e5a8a", pants: "#24304a" }, "security", [12.9, 27.4], [0, 1], { extra: true });
-  C("cln", "cleaner", "Hộ lý / Y công", "Orderly", { male: false, hair: "nurse", hairC: "#2a1d15", top: "scrubs", topC: "#8fd3a8", pants: "#8fd3a8", old: true, bandana: "#57b37a" }, null, [8.5, 19.5], [0, 1], { extra: true });
-  C("cat", "pet", "Mèo Mướp – linh vật văn phòng", "Office cat", { kind: "cat" }, null, [32.6, 26.2], [0, 1], { extra: true, pet: true });
-  C("bot", "pet", "Robot hút bụi", "Robot vacuum", { kind: "robot" }, null, [19.5, 18.2], [0, 1], { extra: true, pet: true });
+  C("dir", "director", "Mr. Tèo – Giám đốc", "Mr. Teo – Director", { hair: "short", hairC: "#22201e", top: "suit", topC: "#1d2c57", tie: "#c62f2f", pants: "#1b2238", glasses: true, crown: true }, "director", [15.5, 4.6], [0, -1], { boss: true });
+  C("sup", "supervisor", "Mrs. Bống – Phó Giám đốc", "Mrs. Bong – Deputy", { male: false, hair: "long", hairC: "#3a2418", top: "blazer", topC: "#8e2c48", pants: "#2c2230" }, "supervisor", [24.9, 4.6], [0, -1]);
+  C("adm1", "admin", "Mrs. Thủm – Trưởng phòng HC", "Mrs. Thum – Admin head", { male: false, hair: "bun", hairC: "#2b1d16", top: "blazer", topC: "#2f6d8f", pants: "#263044" }, "admin0", [11.9, 12.5], [0, -1], { head: true });
+  C("adm2", "admin", "Ms. Mít – Nhân viên HC", "Ms. Mit – Admin staff", { male: false, hair: "long", hairC: "#5a3a24", top: "shirt", topC: "#f2a65a", pants: "#3b4a6b" }, "admin1", [14.9, 12.5], [0, -1]);
+  C("med1", "medical", "Dr. Tũn – Bác sĩ", "Dr. Tun – Doctor", { hair: "old", hairC: "#cfcfcf", top: "blouse", topC: "#ffffff", pants: "#4a5a7a", old: true, glasses: true, steth: true, mirror: true }, "medical0", [21.9, 12.5], [0, -1], { head: true });
+  C("med2", "medical", "Ms. Cốm – Điều dưỡng", "Ms. Com – Nurse", { male: false, hair: "nurse", hairC: "#2a1c14", top: "scrubs", topC: "#9fd4f5", pants: "#9fd4f5" }, "medical1", [24.9, 12.5], [0, -1]);
+  C("ana", "analyst", "Mr. Sún – Phân tích", "Mr. Sun – Analyst", { hair: "short", hairC: "#1f1a17", top: "shirt", topC: "#4a8f5c", pants: "#2e3445", glasses: true }, "analyst0", [31.9, 12.5], [0, -1], { head: true, young: true });
+  C("tra", "training", "Cô Nhím – Giảng viên", "Ms. Nhim – Trainer", { male: false, hair: "bun", hairC: "#40291c", top: "aodai", topC: "#7b4bc4", pants: "#efe7ff" }, "training0", [11.9, 21.5], [0, -1], { head: true });
+  C("me1", "media", "Mr. Lầy – Truyền thông", "Mr. Lay – Media", { hair: "spiky", hairC: "#2b2b2b", top: "hoodie", topC: "#ff7a45", pants: "#2d3a55" }, "media0", [21.9, 21.5], [0, -1], { head: true, young: true });
+  C("me2", "media", "Ms. Sóc – Truyền thông", "Ms. Soc – Media", { male: false, hair: "pony", hairC: "#3b2414", top: "shirt", topC: "#e94f86", pants: "#33425f", bow: "#ff6fa8" }, "media1", [24.9, 21.5], [0, -1], { young: true });
+  C("qa", "qa", "Mr. Soi – Kiểm soát", "Mr. Soi – QA", { hair: "short", hairC: "#1a1a1a", top: "suit", topC: "#3c4048", tie: "#24324f", pants: "#262a31", stern: true }, "qa", [32.9, 4.6], [0, -1], { head: true });
+  C("arc", "archive", "Cụ Ốc – Lưu trữ", "Grandpa Oc – Archivist", { hair: "old", hairC: "#bdbdbd", top: "vest", topC: "#7a5a3c", pants: "#3e3a35", old: true, glasses: true }, "archive", [4.9, 16.6], [0, -1], { head: true });
+  C("sec", "security", "Chú Tư Gác – Bảo vệ", "Uncle Tu – Security", { hair: "cap", hairC: "#1b2b52", top: "uniform", topC: "#3e5a8a", pants: "#24304a" }, "security", [12.9, 27.4], [0, 1], { extra: true });
+  C("cln", "cleaner", "Dì Ba Lau – Hộ lý", "Auntie Ba – Orderly", { male: false, hair: "nurse", hairC: "#2a1d15", top: "scrubs", topC: "#8fd3a8", pants: "#8fd3a8", old: true, bandana: "#57b37a" }, null, [8.5, 19.5], [0, 1], { extra: true });
+  C("cat", "pet", "Mướp Ú – mèo linh vật", "Chubby Muop – office cat", { kind: "cat" }, null, [32.6, 26.2], [0, 1], { extra: true, pet: true });
+  C("bot", "pet", "Robot Lau-Lau", "Robot Lau-Lau", { kind: "robot" }, null, [19.5, 18.2], [0, 1], { extra: true, pet: true });
   const charById = Object.fromEntries(chars.map(c => [c.id, c]));
   const deptChars = d => chars.filter(c => c.dept === d);
   const deptHead = d => deptChars(d).find(c => c.head) || deptChars(d)[0];
@@ -813,11 +813,12 @@ const Office = (() => {
     // thẻ tên + bong bóng
     for (const c of chars) {
       if (c.sx === undefined) continue;
-      const showTag = c.head || c.boss || c === hoverChar || c.id === "sup";
+      const showTag = !c.pet || c === hoverChar;
       const sit = c.cur && c.cur.sit;
       const topY = c.sy - (sit ? 58 : 62);
       if (showTag) {
-        const nm = (agentsInfo[c.dept] && (c.head || c.boss || c.id === "sup") ? agentsInfo[c.dept].short : null) || (LANG === "vi" ? c.vi : c.en);
+        const own = (LANG === "vi" ? c.vi : c.en).split(" – ")[0];
+        const nm = ((c.head || c.boss || c.id === "sup") && agentsInfo[c.dept] && agentsInfo[c.dept].nick) || own;
         const stt = c.activity && busy ? (c.anim === "type" ? (LANG === "vi" ? "ĐANG LÀM" : "WORKING") : "") : (LANG === "vi" ? "" : "");
         ctx.font = "700 10.5px 'Be Vietnam Pro','Segoe UI',sans-serif";
         const tw = Math.max(ctx.measureText(nm).width, stt ? ctx.measureText(stt).width : 0) + 14;

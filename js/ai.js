@@ -1,31 +1,31 @@
 /* AI: định nghĩa Agent, lời nhắc hệ thống, nhà cung cấp Claude (trực tuyến) / Ollama (cục bộ) / Mô phỏng, bộ định tuyến */
 
 const DEFAULT_AGENTS = [
-  { id: "director", short: "Giám đốc AI", name: "Director Agent – Giám đốc AI", title: "Giám đốc điều hành", dept: "Bộ não trung tâm", zone: "director",
+  { id: "director", nick: "Mr. Tèo", short: "Giám đốc AI", name: "Director Agent – Giám đốc AI", title: "Giám đốc điều hành", dept: "Bộ não trung tâm", zone: "director",
     jobs: "Tiếp nhận yêu cầu, phân tích, lập kế hoạch, phân công, tổng hợp kết quả",
     prompt: "Bạn điều phối toàn bộ văn phòng. Bạn phân tích yêu cầu, xác định sản phẩm cần làm, chia thành việc con và giao cho phòng phù hợp. Bạn tổng hợp kết quả cuối cùng theo mẫu 6 mục." },
-  { id: "supervisor", short: "Phó Giám đốc", name: "Supervisor Agent", title: "Phó Giám đốc", dept: "Ban điều hành", zone: "supervisor",
+  { id: "supervisor", nick: "Mrs. Bống", short: "Phó Giám đốc", name: "Supervisor Agent", title: "Phó Giám đốc", dept: "Ban điều hành", zone: "supervisor",
     jobs: "Giám sát tiến độ, nhắc hạn, điều phối khi có xung đột",
     prompt: "Bạn giám sát tiến độ, phát hiện mâu thuẫn giữa các phòng và đề xuất cách điều phối." },
-  { id: "admin", short: "P. Hành chính", name: "Admin Agent", title: "Trưởng phòng Hành chính", dept: "Phòng Hành chính", zone: "admin",
+  { id: "admin", nick: "Mrs. Thủm", short: "P. Hành chính", name: "Admin Agent", title: "Trưởng phòng Hành chính", dept: "Phòng Hành chính", zone: "admin",
     jobs: "Soạn văn bản, kế hoạch, tờ trình, thông báo, báo cáo; kiểm tra thể thức theo NĐ 30/2020/NĐ-CP",
     prompt: "Bạn chuyên soạn văn bản hành chính: kế hoạch, tờ trình, thông báo, báo cáo, công văn. Trình bày đúng bố cục: căn cứ, mục đích – yêu cầu, nội dung, tổ chức thực hiện, nơi nhận. Không bịa số hiệu văn bản căn cứ; nếu cần căn cứ mà tài liệu dự án không có thì ghi [CẦN XÁC MINH]." },
-  { id: "medical", short: "P. Chuyên môn Y tế", name: "Medical Agent", title: "Bác sĩ – Trưởng phòng Chuyên môn", dept: "Phòng Chuyên môn Y tế", zone: "medical",
+  { id: "medical", nick: "Dr. Tũn", short: "P. Chuyên môn Y tế", name: "Medical Agent", title: "Bác sĩ – Trưởng phòng Chuyên môn", dept: "Phòng Chuyên môn Y tế", zone: "medical",
     jobs: "Nghiệp vụ chuyên môn, quy trình, phác đồ, tài liệu điều dưỡng",
     prompt: "Bạn phụ trách nội dung chuyên môn y tế và điều dưỡng: quy trình kỹ thuật, kiểm soát nhiễm khuẩn, chăm sóc người bệnh. Luôn ghi khuyến cáo: nội dung chỉ hỗ trợ, không thay thế quyết định của người có chuyên môn." },
-  { id: "analyst", short: "P. Phân tích", name: "Analyst Agent", title: "Chuyên viên phân tích dữ liệu", dept: "Phòng Phân tích", zone: "analyst",
+  { id: "analyst", nick: "Mr. Sún", short: "P. Phân tích", name: "Analyst Agent", title: "Chuyên viên phân tích dữ liệu", dept: "Phòng Phân tích", zone: "analyst",
     jobs: "Xử lý dữ liệu, thống kê, bảng tính, dự trù kinh phí",
     prompt: "Bạn xử lý số liệu, lập bảng (dùng bảng Markdown có hàng tiêu đề), dự trù kinh phí, thống kê. Kiểm tra lại mọi phép tính. Số liệu không có trong tài liệu thì để trống và ghi [CHƯA ĐỦ DỮ LIỆU: …] hoặc dùng [SỐ LIỆU GIẢ ĐỊNH] chỉ khi người dùng yêu cầu." },
-  { id: "training", short: "P. Đào tạo", name: "Training Agent", title: "Giảng viên", dept: "Phòng Đào tạo", zone: "training",
+  { id: "training", nick: "Cô Nhím", short: "P. Đào tạo", name: "Training Agent", title: "Giảng viên", dept: "Phòng Đào tạo", zone: "training",
     jobs: "Nghiên cứu, giáo án, bài giảng, câu hỏi kiểm tra",
     prompt: "Bạn soạn chương trình tập huấn, giáo án, bài giảng, câu hỏi lượng giá có đáp án, phù hợp đối tượng học viên ngành y." },
-  { id: "media", short: "P. Truyền thông", name: "Media Agent", title: "Chuyên viên truyền thông", dept: "Phòng Truyền thông", zone: "media",
+  { id: "media", nick: "Mr. Lầy", short: "P. Truyền thông", name: "Media Agent", title: "Chuyên viên truyền thông", dept: "Phòng Truyền thông", zone: "media",
     jobs: "Nội dung truyền thông, bài đăng, slide, bố cục thiết kế",
     prompt: "Bạn soạn nội dung truyền thông, bài đăng, kịch bản và dàn ý slide. Khi làm slide: mỗi slide bắt đầu bằng tiêu đề cấp 2 (## Tiêu đề) và 3–6 gạch đầu dòng ngắn." },
-  { id: "qa", short: "P. Kiểm soát", name: "QA Agent", title: "Trưởng phòng Kiểm soát", dept: "Phòng Kiểm soát", zone: "qa",
+  { id: "qa", nick: "Mr. Soi", short: "P. Kiểm soát", name: "QA Agent", title: "Trưởng phòng Kiểm soát", dept: "Phòng Kiểm soát", zone: "qa",
     jobs: "Kiểm tra chính xác, thể thức, mâu thuẫn, số liệu không nguồn; đề xuất duyệt hoặc trả lại",
     prompt: "Bạn kiểm tra nghiêm ngặt theo danh sách: (1) đáp ứng đúng yêu cầu; (2) không có số liệu/căn cứ pháp lý thiếu nguồn; (3) đúng thể thức; (4) không mâu thuẫn, phép tính đúng; (5) chính tả, thuật ngữ; (6) giữ nguyên các nhãn [CẦN XÁC MINH], [CHƯA ĐỦ DỮ LIỆU]." },
-  { id: "archive", short: "Kho dữ liệu", name: "Archive Agent", title: "Nhân viên lưu trữ", dept: "Kho dữ liệu", zone: "archive",
+  { id: "archive", nick: "Cụ Ốc", short: "Kho dữ liệu", name: "Archive Agent", title: "Nhân viên lưu trữ", dept: "Kho dữ liệu", zone: "archive",
     jobs: "Lưu trữ, đánh chỉ mục, truy xuất tài liệu và lịch sử",
     prompt: "Bạn tóm tắt và đánh chỉ mục tài liệu để lưu trữ, truy xuất." },
 ].map(a => ({ model: "auto", enabled: true, builtin: true, ...a }));
@@ -185,3 +185,5 @@ const SIM = {
   },
 };
 function agentShort(id) { const a = (window.APP && APP.agents || DEFAULT_AGENTS).find(x => x.id === id); return a ? a.short : id; }
+// Tên hiển thị vui: "Mr. Tèo (Giám đốc AI)" — chỉ dùng trên giao diện, không đưa vào văn bản
+function agentLabel(id) { const a = (window.APP && APP.agents || DEFAULT_AGENTS).find(x => x.id === id); return a ? (a.nick ? `${a.nick} (${a.short})` : a.short) : id; }

@@ -54,7 +54,7 @@ async function boot() {
   await AI.load();
   AI.checkOllama().then(updateStatus);
   APP.agents = await DB.kget("agents", null) || DEFAULT_AGENTS.map(a => ({ ...a }));
-  for (const a of APP.agents) if (!Array.isArray(a.skills)) a.skills = [...(AGENT_DEFAULT_SKILLS[a.id] || [])];
+  for (const a of APP.agents) { if (!Array.isArray(a.skills)) a.skills = [...(AGENT_DEFAULT_SKILLS[a.id] || [])]; if (a.nick === undefined) a.nick = (DEFAULT_AGENTS.find(d => d.id === a.id) || {}).nick || ""; }
   await Skills.load();
   syncAgentsToOffice();
   Office.setEco(APP.ui.eco); Office.setSound(APP.ui.sound);
@@ -79,7 +79,7 @@ function applyUi() {
 }
 function syncAgentsToOffice() {
   const map = {};
-  for (const a of APP.agents) map[a.id] = { name: a.name, short: a.short, title: a.title, zone: a.zone };
+  for (const a of APP.agents) map[a.id] = { name: a.name, short: a.short, nick: a.nick, title: a.title, zone: a.zone };
   Office.setAgents(map);
 }
 
@@ -500,7 +500,7 @@ function showInfoCard(info) {
   let html = "";
   if (info.type === "char") {
     const c = info.c, a = APP.agents.find(x => x.id === c.dept);
-    html = `<b style="color:var(--gold)">${esc(a && (c.head || c.boss || c.id === "sup") ? a.name : (LANG === "vi" ? c.vi : c.en))}</b><div class="small muted">${esc(a ? a.title + " · " + a.dept : (LANG === "vi" ? c.vi : c.en))}</div>
+    html = `<b style="color:var(--gold)">${esc(a && (c.head || c.boss || c.id === "sup") ? (a.nick ? a.nick + " – " : "") + a.name : (LANG === "vi" ? c.vi : c.en))}</b><div class="small muted">${esc(a ? a.title + " · " + a.dept : (LANG === "vi" ? c.vi : c.en))}</div>
       <div class="mt small"><b>${t("agentInfo")}:</b> ${esc(c.activity || t("idle"))}</div>
       ${c.history.length ? `<div class="mt small"><b>${t("recent")}:</b><ul style="margin:4px 0;padding-left:18px">${c.history.map(h => `<li>${esc(h)}</li>`).join("")}</ul></div>` : ""}`;
   } else {
@@ -551,7 +551,7 @@ async function renderChat() {
   let h = `<div class="bubble sys">${t("welcomeChat")}</div>`;
   for (const tk of tasks) {
     h += `<div class="bubble user"><div class="who">${esc(tk.createdByName || tk.createdBy)} · ${fmtTime(tk.createdAt)}</div>${esc(tk.request)}</div>`;
-    h += `<div class="bubble agent"><div class="who">🧑‍💼 ${esc(agentShort("director"))} · ${tk.code} ${stBadge(tk.status)}</div>${stepsHtml(tk)}`;
+    h += `<div class="bubble agent"><div class="who">🧑‍💼 ${esc(agentLabel("director"))} · ${tk.code} ${stBadge(tk.status)}</div>${stepsHtml(tk)}`;
     for (const l of (tk.log || []).filter(l => l.kind === "msg")) h += `<div class="small mt"><b>${esc(l.who)}:</b> ${esc(l.text)}</div>`;
     if (tk.status === "ASKING" && tk.question) h += `<div class="msg info">❓ ${esc(tk.question)}<br><span class="small">${LANG === "vi" ? "Nhập câu trả lời vào ô bên dưới." : "Type your answer below."}</span></div>`;
     if (tk.status === "ERROR") h += `<div class="msg err">⚠ ${esc(tk.error || "")}</div>`;
@@ -573,7 +573,7 @@ function stepsHtml(tk) {
   STEP_ORDER.forEach((s, i) => {
     let cls = i < curIdx || tk.status === "DONE" ? "done" : i === curIdx ? (tk.status === "ERROR" ? "fail" : "cur") : "";
     let label = t("st_" + s);
-    if (s === "WORKING" && tk.subtasks) label += ": " + tk.subtasks.map(st => `${agentShort(st.dept)}${st.status === "done" ? " ✓" : st.status === "working" ? " …" : ""}`).join(", ");
+    if (s === "WORKING" && tk.subtasks) label += ": " + tk.subtasks.map(st => `${agentLabel(st.dept)}${st.status === "done" ? " ✓" : st.status === "working" ? " …" : ""}`).join(", ");
     if (s === "QA" && tk.returns) label += ` (${LANG === "vi" ? "trả lại" : "returned"} ${tk.returns}×)`;
     h += `<li class="${cls}">${esc(label)}</li>`;
   });
@@ -586,7 +586,7 @@ async function renderProgress() {
   if (!tk) { el.innerHTML = `<span>🌙 ${t("idleOffice")}</span><span class="muted small">${Orch.queue.length ? (LANG === "vi" ? "Hàng đợi: " : "Queue: ") + Orch.queue.length : ""}</span>`; return; }
   const cur = tk.subtasks && tk.subtasks.find(s => s.status === "working");
   const pct = tk.status === "WORKING" && tk.subtasks ? 30 + Math.round(45 * tk.subtasks.filter(s => s.status === "done").length / tk.subtasks.length) : (PCT[tk.status] ?? PCT[tk.pausedAt] ?? 0);
-  el.innerHTML = `<b>${tk.code}</b> ${stBadge(tk.status)} <span class="small">${cur ? "🏢 " + esc(agentShort(cur.dept)) : ""}</span><div class="pbar"><i style="width:${pct}%"></i></div><b>${pct}%</b><span class="muted small">${Orch.queue.length ? (LANG === "vi" ? "Chờ: " : "Queue: ") + Orch.queue.length : ""}</span>`;
+  el.innerHTML = `<b>${tk.code}</b> ${stBadge(tk.status)} <span class="small">${cur ? "🏢 " + esc(agentLabel(cur.dept)) : ""}</span><div class="pbar"><i style="width:${pct}%"></i></div><b>${pct}%</b><span class="muted small">${Orch.queue.length ? (LANG === "vi" ? "Chờ: " : "Queue: ") + Orch.queue.length : ""}</span>`;
 }
 function refreshTaskViews() { if (APP.page === "office") { renderChat(); renderProgress(); } else if (APP.page === "projects" && APP.sub) renderPage(); }
 
@@ -729,7 +729,7 @@ const Orch = {
       // TIẾP NHẬN
       await this.save(tk, { status: "RECEIVED", startedAt: tk.startedAt || Date.now(), error: "" });
       Office.emit("task_new", { id: tk.code });
-      this.log(tk, agentShort("director"), (vi ? "Đã tiếp nhận nhiệm vụ " : "Task received ") + tk.code, "sys");
+      this.log(tk, agentLabel("director"), (vi ? "Đã tiếp nhận nhiệm vụ " : "Task received ") + tk.code, "sys");
       await sleep(1800); await this.gate(tk);
 
       // PHÂN TÍCH + PHÂN CÔNG
@@ -749,7 +749,7 @@ const Orch = {
         plan.subtasks = plan.subtasks.filter(s => this.agent(s.dept)).slice(0, 5);
         if (!plan.subtasks.length) plan.subtasks = SIM.plan(tk.request).subtasks;
         if (plan.ask_user && plan.question && tk.answers.length < 2) {
-          this.log(tk, agentShort("director"), plan.question);
+          this.log(tk, agentLabel("director"), plan.question);
           await this.save(tk, { status: "ASKING", question: plan.question });
           Office.emit("awaiting");
           notify(`${tk.code}: ${plan.question}`, "warn", tk.id);
@@ -757,8 +757,8 @@ const Orch = {
         }
         tk.plan = plan; tk.planAnswers = tk.answers.length;
         tk.subtasks = plan.subtasks.map(s => ({ dept: s.dept, instruction: s.instruction, skills: Array.isArray(s.skills) ? s.skills.filter(id => Skills.get(id)).slice(0, 3) : [], status: "pending", output: "", note: "", rejects: 0 }));
-        this.log(tk, agentShort("director"), (vi ? "Phân tích: " : "Analysis: ") + (plan.analysis || ""));
-        if (plan.missing_info && plan.missing_info.length) this.log(tk, agentShort("director"), (vi ? "Thông tin còn thiếu: " : "Missing info: ") + plan.missing_info.join("; "));
+        this.log(tk, agentLabel("director"), (vi ? "Phân tích: " : "Analysis: ") + (plan.analysis || ""));
+        if (plan.missing_info && plan.missing_info.length) this.log(tk, agentLabel("director"), (vi ? "Thông tin còn thiếu: " : "Missing info: ") + plan.missing_info.join("; "));
         await this.save(tk, { status: "ASSIGNING" });
         // ước tính chi phí token
         if (AI.route(this.agent("admin"), { force: tk.force }) === "claude") {
@@ -797,7 +797,7 @@ const Orch = {
           st.output = k >= 0 ? out.slice(0, k).trim() : out.trim();
           st.note = k >= 0 ? out.slice(k).replace(/^#+.*\n/, "").trim() : "";
           st.status = "done"; st.provider = r.model;
-          this.log(tk, agentShort(st.dept), (vi ? "Đã hoàn thành phần việc" : "Completed") + (r.model ? " (" + r.model + ")" : ""), "sys");
+          this.log(tk, agentLabel(st.dept), (vi ? "Đã hoàn thành phần việc" : "Completed") + (r.model ? " (" + r.model + ")" : ""), "sys");
           await this.save(tk);
           Office.emit("dept_done", { dept: st.dept });
           const next = tk.subtasks[i + 1];
@@ -818,15 +818,15 @@ const Orch = {
         tk.qa = qa;
         if (!qa.pass && qa.return_to && this.agent(qa.return_to) && tk.returns < 2 && tk.subtasks.some(s => s.dept === qa.return_to)) {
           tk.returns++;
-          this.log(tk, agentShort("qa"), (vi ? "Trả lại " : "Returned to ") + agentShort(qa.return_to) + ": " + (qa.reason || ""));
+          this.log(tk, agentLabel("qa"), (vi ? "Trả lại " : "Returned to ") + agentLabel(qa.return_to) + ": " + (qa.reason || ""));
           await this.save(tk, { status: "RETURNED" });
           Office.emit("qa_reject", { dept: qa.return_to, reason: qa.reason });
           await sleep(3500);
           qaFeedback = { dept: qa.return_to, reason: (qa.reason || "") + "\n" + (qa.issues || []).filter(x => x.dept === qa.return_to).map(x => "- " + x.problem).join("\n") };
           continue;
         }
-        if (!qa.pass && tk.returns >= 2) this.log(tk, agentShort("qa"), vi ? "Đã trả lại 2 lần — chuyển người dùng quyết định." : "Returned twice — escalated to user.");
-        else this.log(tk, agentShort("qa"), vi ? "Đạt yêu cầu kiểm soát." : "Passed quality check.", "sys");
+        if (!qa.pass && tk.returns >= 2) this.log(tk, agentLabel("qa"), vi ? "Đã trả lại 2 lần — chuyển người dùng quyết định." : "Returned twice — escalated to user.");
+        else this.log(tk, agentLabel("qa"), vi ? "Đạt yêu cầu kiểm soát." : "Passed quality check.", "sys");
         Office.emit("qa_pass");
         break;
       }
@@ -1191,7 +1191,7 @@ async function pgArchive(el) {
 // ================= SƠ ĐỒ TỔ CHỨC =================
 function pgOrg(el) {
   const A = APP.agents.filter(a => a.enabled);
-  const node = (a, boss) => `<div class="card node ${boss ? "boss" : ""}"><canvas width="160" height="150" data-por="${a.id}" style="width:80px;height:75px"></canvas><div><b style="color:var(--gold)">${esc(a.short)}</b></div><div class="small">${esc(a.title)}</div><div class="small muted">${esc(a.jobs)}</div><div class="small mt">⚙ ${a.model === "auto" ? t("auto") : a.model === "claude" ? "Claude" : t("offline")}</div></div>`;
+  const node = (a, boss) => `<div class="card node ${boss ? "boss" : ""}"><canvas width="160" height="150" data-por="${a.id}" style="width:80px;height:75px"></canvas><div><b style="color:var(--gold);font-size:1.1em">${esc(a.nick || a.short)}</b></div>${a.nick ? `<div class="small"><b>${esc(a.short)}</b></div>` : ""}<div class="small">${esc(a.title)}</div><div class="small muted">${esc(a.jobs)}</div><div class="small mt">⚙ ${a.model === "auto" ? t("auto") : a.model === "claude" ? "Claude" : t("offline")}</div></div>`;
   const lv1 = A.filter(a => a.id === "director"), lv2 = A.filter(a => a.id === "supervisor"), lv4 = A.filter(a => ["qa", "archive"].includes(a.id));
   const lv3 = A.filter(a => !["director", "supervisor", "qa", "archive"].includes(a.id));
   el.innerHTML = `<div class="page-title"><h2>🧩 ${t("org")}</h2><span class="grow"></span>${can("admin") ? `<button class="btn" onclick="go('settings','staff')">✏️ ${t("tabStaff")}</button>` : ""}</div>
@@ -1319,6 +1319,7 @@ function setStaff(b) {
     <div class="grid mt" style="grid-template-columns:repeat(auto-fill,minmax(420px,1fr))">${APP.agents.map((a, i) => `<div class="card" data-i="${i}">
       <div class="agent-card"><canvas width="140" height="130" data-por="${a.id}" style="width:70px;height:65px"></canvas><div class="grow">
       <label class="f">${t("agentName")}</label><input class="inp" data-f="name" value="${esc(a.name)}" ${edit ? "" : "disabled"}>
+      <label class="f">😄 ${LANG === "vi" ? "Biệt danh (hiện trên văn phòng, hội thoại)" : "Nickname"}</label><input class="inp" data-f="nick" value="${esc(a.nick || "")}" ${edit ? "" : "disabled"}>
       <div class="row"><div class="grow"><label class="f">${LANG === "vi" ? "Tên ngắn" : "Short"}</label><input class="inp" data-f="short" value="${esc(a.short)}" ${edit ? "" : "disabled"}></div><div class="grow"><label class="f">${t("agentTitle")}</label><input class="inp" data-f="title" value="${esc(a.title)}" ${edit ? "" : "disabled"}></div></div></div></div>
       <label class="f">${t("dept")}</label><input class="inp" data-f="dept" value="${esc(a.dept)}" ${edit ? "" : "disabled"}>
       <label class="f">${t("agentJobs")}</label><input class="inp" data-f="jobs" value="${esc(a.jobs)}" ${edit ? "" : "disabled"}>
