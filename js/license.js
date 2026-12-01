@@ -37,7 +37,8 @@ const License = {
       const good = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, await this.pubKey(), b64u.dec(m[2]), new TextEncoder().encode(m[1]));
       if (!good) return { ok: false, err: vi ? "Key không hợp lệ (sai chữ ký)." : "Invalid key signature." };
       const p = JSON.parse(b64u.decStr(m[1]));
-      if (p.d !== (await this.deviceId())) return { ok: false, err: vi ? "Key này cấp cho thiết bị khác, không dùng được trên trình duyệt này." : "This key belongs to another device." };
+      // Mã tài khoản do Quản trị tạo (t = "acct") không gắn thiết bị; Key xin bằng mã yêu cầu thì gắn thiết bị
+      if (p.t !== "acct" && p.d !== (await this.deviceId())) return { ok: false, err: vi ? "Key này cấp cho thiết bị khác, không dùng được trên trình duyệt này." : "This key belongs to another device." };
       if (this.revoked.includes(p.k)) return { ok: false, err: vi ? "Key đã bị thu hồi. Liên hệ Quản trị." : "Key revoked." , p };
       const now = await this.now();
       if (now > p.exp) return { ok: false, expired: true, err: (vi ? "Key đã hết hạn ngày " : "Key expired on ") + new Date(p.exp).toLocaleDateString(vi ? "vi-VN" : "en-GB"), p };
@@ -98,6 +99,20 @@ const License = {
     return true;
   },
   async removeOwner() { await DB.kset("ownerSigningKey", null); this.ownerKey = null; },
+  // Mã tài khoản: Quản trị tạo sẵn tài khoản (tên đăng nhập + mật khẩu đã băm), dùng được trên mọi máy
+  async issueAccount({ username, name, unit, role, pw, mustChange, days, note }) {
+    if (!this.ownerKey) throw new Error("no owner key");
+    const now = Date.now();
+    const r = ["approver", "user", "viewer"].includes(role) ? role : "user";
+    const p = { v: 1, t: "acct", k: "A" + b64u.enc(crypto.getRandomValues(new Uint8Array(6))).toUpperCase(), n: name, u: username, o: unit || "", r, h: { salt: pw.salt, hash: pw.hash, algo: pw.algo }, mc: mustChange ? 1 : 0, iat: now, exp: days ? now + days * 86400000 : now + 100 * 365 * 86400000 };
+    const body = b64u.encStr(JSON.stringify(p));
+    const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, this.ownerKey, new TextEncoder().encode(body));
+    const key = "TTDH-" + body + "." + b64u.enc(sig);
+    const log = (await DB.kget("issuedKeys")) || [];
+    log.unshift({ k: p.k, t: "acct", n: name, u: username, o: unit || "", d: "(mọi thiết bị)", r, iat: now, exp: p.exp, c: "", note: note || (days ? "" : "Không thời hạn"), revoked: false });
+    await DB.kset("issuedKeys", log);
+    return { key, p };
+  },
   async issue({ name, username, unit, contact, device, days, role, note }) {
     if (!this.ownerKey) throw new Error("no owner key");
     const now = Date.now();

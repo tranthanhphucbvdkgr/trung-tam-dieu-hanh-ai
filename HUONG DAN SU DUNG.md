@@ -15,6 +15,15 @@ Văn phòng AI Agent: Giám đốc AI tiếp nhận yêu cầu, phân công cho 
 
 **Quyền Quản trị:** chỉ duy nhất tài khoản `tranthanhphucbvdkgr` là Quản trị. Không ai tạo thêm được tài khoản Quản trị, không nâng quyền được, Key cũng không cấp được quyền này. Không còn chức năng tự đăng ký tài khoản.
 
+**Quản trị tự tạo tài khoản (không cần người dùng xin Key):**
+1. Nạp tệp khóa ký một lần trên trình duyệt của anh/chị (xem phần *Chủ sở hữu cấp Key* bên dưới).
+2. Vào **Cài đặt → Người dùng → ＋ Thêm người dùng**. Nhập tên đăng nhập, họ tên, vai trò, **thời hạn** (có thể chọn *Không thời hạn*) và mật khẩu tạm.
+3. Ứng dụng tạo sẵn nội dung gồm địa chỉ web, tên đăng nhập, mật khẩu tạm và **Mã tài khoản**. Bấm **Sao chép tất cả** rồi gửi cho người dùng qua Zalo hoặc Email.
+4. Người dùng mở trang web, dán Mã tài khoản vào ô **Bước 2**, bấm **Kích hoạt**, đăng nhập rồi đổi mật khẩu. Mã tài khoản **dùng được trên máy bất kỳ**.
+5. Người dùng cũ cũng cấp được mã: bấm **🔑 Mã TK** ở dòng của họ. Thu hồi mã: **Cài đặt → 👑 Cấp Key → Thu hồi**.
+
+**Phân quyền mục Cài đặt:** chỉ Quản trị thấy đủ các tab (AI, Skill, Nhân sự AI, Người dùng, Nhật ký, Sao lưu, Cấp Key). Người dùng chỉ thấy **Giao diện**, **Tài khoản của tôi**, **Giới thiệu**.
+
 **Người dùng xin Key:**
 1. Mở trang web, điền họ tên, **tên đăng nhập mong muốn**, đơn vị, số điện thoại/email, rồi bấm **Tạo mã yêu cầu**.
 2. Bấm **Sao chép mã** và gửi mã `YC-…` cho Quản trị qua Zalo/Email.
