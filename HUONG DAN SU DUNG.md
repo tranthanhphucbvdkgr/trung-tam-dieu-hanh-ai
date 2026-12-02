@@ -13,6 +13,11 @@ Văn phòng AI Agent: Giám đốc AI tiếp nhận yêu cầu, phân công cho 
 - Địa chỉ web: **https://tranthanhphucbvdkgr.github.io/trung-tam-dieu-hanh-ai/**
 - Ứng dụng chỉ dùng được khi có **Key do tác giả phê duyệt**. Key có thời hạn và chỉ dùng được trên trình duyệt đã xin Key.
 
+**Mở ứng dụng là vào màn hình Đăng nhập:**
+- **Quản trị** (`tranthanhphucbvdkgr`): đăng nhập đúng mật khẩu là vào, không cần Key, không cần nạp khóa ký. Khóa ký chỉ cần khi muốn **cấp Key / Mã tài khoản** cho người khác.
+- **Người dùng đã có tài khoản trên máy:** đăng nhập là vào, miễn Key hoặc Mã tài khoản còn hiệu lực. Hết hạn hoặc bị thu hồi thì ứng dụng chuyển sang màn hình kích hoạt kèm lý do.
+- **Chưa có tài khoản:** bấm **“Chưa có tài khoản? Kích hoạt Key / Mã tài khoản”** ở màn hình đăng nhập.
+
 **Quyền Quản trị:** chỉ duy nhất tài khoản `tranthanhphucbvdkgr` là Quản trị. Không ai tạo thêm được tài khoản Quản trị, không nâng quyền được, Key cũng không cấp được quyền này. Không còn chức năng tự đăng ký tài khoản.
 
 **Quản trị tự tạo tài khoản (không cần người dùng xin Key):**

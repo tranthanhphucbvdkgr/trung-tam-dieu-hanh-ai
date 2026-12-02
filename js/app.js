@@ -104,12 +104,12 @@ function showIntro() {
 async function startAuth() {
   $("#authScreen").classList.remove("hidden");
   Office.attach($("#authBg"), false); Office.start();
-  const lic = await License.check();
-  if (!lic.ok) return renderAuth("license", lic);
   if (!(await DB.get("users", OWNER_USER))) await seedDefaultAdmin();
   await enforceRoles();
+  // Luôn vào màn hình ĐĂNG NHẬP trước. Kích hoạt Key chỉ cần khi chưa có tài khoản trên máy này.
+  const lic = await License.check();
   // Người dùng có Key: tạo tài khoản thường (vai trò do chủ sở hữu chọn khi cấp Key)
-  if (!lic.owner && lic.p) {
+  if (lic.ok && !lic.owner && lic.p) {
     const un = keyUsername(lic.p);
     const ex = await DB.get("users", un);
     // Mã tài khoản do Quản trị tạo: tài khoản có sẵn mật khẩu, tạo luôn trên máy này
@@ -144,13 +144,17 @@ async function seedDefaultAdmin() {
   await DB.put("audit", { id: uid("a"), ts: Date.now(), user: u, action: "seed_admin", detail: "Tạo tài khoản Quản trị mặc định" });
 }
 // Kiểm tra Key định kỳ khi đang dùng
+// Quản trị và tài khoản do Quản trị tạo ngay trên máy này không cần Key
+const needsKey = u => u && u.username !== OWNER_USER && !(u.createdBy === OWNER_USER && !u.licenseKeyId);
 setInterval(async () => {
-  if (!APP.user) return;
+  if (!APP.user || !needsKey(APP.user)) return;
   const lic = await License.check();
   if (!lic.ok) { await logout(lic.err || ""); }
 }, 5 * 60000);
 function licPill() {
-  const i = License.info; if (!i || !i.ok) return "";
+  const i = License.info;
+  if (APP.user && APP.user.username === OWNER_USER && !(i && i.owner)) return `<span class="status-pill" onclick="go('settings','users')">👑 ${LANG === "vi" ? "Quản trị" : "Admin"}</span>`;
+  if (!i || !i.ok || (APP.user && !needsKey(APP.user) && !i.owner)) return "";
   if (i.owner) return `<span class="status-pill" title="${LANG === "vi" ? "Chủ sở hữu" : "Owner"}" onclick="go('settings','issue')">👑 ${LANG === "vi" ? "Chủ sở hữu" : "Owner"}</span>`;
   const d = License.daysLeft();
   if (d > 36000) return `<span class="status-pill" onclick="go('settings','account')">🔑 ${LANG === "vi" ? "Không thời hạn" : "No expiry"}</span>`;
@@ -174,6 +178,7 @@ async function renderLicense(box, lic) {
     <textarea class="inp mt" id="lk_key" rows="3" placeholder="TTDH-…" style="font-family:Consolas,monospace;font-size:.85em"></textarea>
     <button class="btn primary mt" id="lk_go" style="width:100%">🔓 ${vi ? "Kích hoạt" : "Activate"}</button>
     <div id="lk_msg"></div>
+    <div class="small mt"><a href="#" id="lr_back">‹ ${vi ? "Đã có tài khoản? Quay lại đăng nhập" : "Have an account? Back to sign in"}</a></div>
     <p class="small muted mt">${vi ? "Mã thiết bị" : "Device ID"}: <code>${dev}</code></p>
     <div class="small"><a href="#" id="lo_link">👑 ${vi ? "Tôi là chủ sở hữu – nạp tệp khóa ký" : "I am the owner – load signing key"}</a><input type="file" id="lo_file" accept=".json" hidden></div>`;
   $("#lr_go").onclick = async () => {
@@ -193,6 +198,7 @@ async function renderLicense(box, lic) {
     await DB.put("audit", { id: uid("a"), ts: Date.now(), user: "-", action: "license_activate", detail: r.p.k + " → " + new Date(r.p.exp).toISOString() });
     startAuth();
   };
+  $("#lr_back").onclick = e => { e.preventDefault(); renderAuth("login"); };
   $("#lo_link").onclick = e => { e.preventDefault(); $("#lo_file").click(); };
   $("#lo_file").onchange = async e => {
     try { await License.importOwnerFile(e.target.files[0]); toast(vi ? "Đã nạp khóa ký. Chế độ Chủ sở hữu." : "Owner key loaded.", "ok"); startAuth(); }
@@ -258,12 +264,13 @@ function renderAuth(view, extra = {}) {
       <label class="f">${t("password")}</label>${pwField("li_pw")}
       <button class="btn primary mt" style="width:100%" id="li_go">${t("login")}</button>
       <div id="li_msg"></div>
-      <div class="row mt small" style="justify-content:flex-end"><a href="#" id="li_forgot">${t("forgot")}</a></div>
+      <div class="row mt small" style="justify-content:space-between"><a href="#" id="li_act">🔐 ${LANG === "vi" ? "Chưa có tài khoản? Kích hoạt Key / Mã tài khoản" : "No account? Activate a key"}</a><a href="#" id="li_forgot">${t("forgot")}</a></div>
       <p class="small muted">${LANG === "vi" ? "Tài khoản người dùng được tạo theo Key do Quản trị cấp. Chỉ tài khoản của tác giả có quyền Quản trị." : "User accounts come from keys issued by the administrator. Only the author's account is an administrator."}</p>`;
     $("#li_pw").setAttribute("autocomplete", "current-password");
     const go = () => doLogin($("#li_user").value.trim(), $("#li_pw").value);
     $("#li_go").onclick = go;
     $("#li_pw").onkeydown = e => { if (e.key === "Enter") go(); };
+    $("#li_act").onclick = e => { e.preventDefault(); renderAuth("license", { none: true }); };
     $("#li_forgot").onclick = e => { e.preventDefault(); renderAuth("forgot"); };
     setTimeout(() => ($("#li_user").value ? $("#li_pw") : $("#li_user")).focus(), 50);
   } else if (view === "register") {
@@ -339,6 +346,11 @@ async function doLogin(username, pw) {
   }
   if (u.status === "pending") return msg(t("pending"));
   if (u.status === "disabled") return msg(t("disabled"));
+  // Người dùng thường phải còn Key hợp lệ; Quản trị đăng nhập đúng là vào được
+  if (needsKey(u)) {
+    const lic = await License.check();
+    if (!lic.ok) return renderAuth("license", { ...lic, err: lic.err || (LANG === "vi" ? "Tài khoản này cần Key hoặc Mã tài khoản còn hiệu lực. Liên hệ Quản trị." : "A valid key is required.") });
+  }
   u.role = safeRole(u.role, u.username);
   u.failCount = 0; u.lockUntil = 0; u.lastLogin = Date.now(); await DB.put("users", u);
   localStorage.setItem("ttdh.lastUser", u.username);
@@ -355,7 +367,7 @@ async function enterApp(u) {
   autoBackup();
   go("office");
   const dl = License.daysLeft();
-  if (dl <= 7) notify((LANG === "vi" ? `Key sử dụng còn ${dl} ngày. Hãy gửi yêu cầu gia hạn cho Quản trị.` : `Your key expires in ${dl} day(s).`), "warn");
+  if (needsKey(u) && dl <= 7) notify((LANG === "vi" ? `Key sử dụng còn ${dl} ngày. Hãy gửi yêu cầu gia hạn cho Quản trị.` : `Your key expires in ${dl} day(s).`), "warn");
 }
 async function logout(reason) {
   if (APP.user) await audit("logout", reason || "");
