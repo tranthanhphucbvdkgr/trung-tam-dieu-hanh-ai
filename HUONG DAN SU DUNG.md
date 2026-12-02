@@ -9,11 +9,14 @@ Văn phòng AI Agent: Giám đốc AI tiếp nhận yêu cầu, phân công cho 
 - Toàn bộ dữ liệu (tài khoản, dự án, nhiệm vụ) lưu trong thư mục **`data`** bên cạnh. Chép cả thư mục `TrungTamDieuHanh` sang USB hoặc máy khác là dùng tiếp được.
 - Ứng dụng chạy tại địa chỉ nội bộ `http://localhost:8765` và chỉ máy này truy cập được.
 
-## 1b. Bản web và Key sử dụng
+## 1b. Bản web, đăng nhập và Key
 - Địa chỉ web: **https://tranthanhphucbvdkgr.github.io/trung-tam-dieu-hanh-ai/**
-- Ứng dụng chỉ dùng được khi có **Key do tác giả phê duyệt**. Key có thời hạn và chỉ dùng được trên trình duyệt đã xin Key.
+- **Mặc định: dùng ngay, không cần đăng nhập.** Mở trang là vào văn phòng, giao việc được ngay.
+- **Chỉ Quản trị cần đăng nhập** để thay đổi cài đặt (AI chung, Skill, Nhân sự AI, Giao diện, Người dùng, Nhật ký, Sao lưu): vào **Cài đặt → 🔐 Đăng nhập Quản trị** (hoặc menu 👤 → Đăng nhập Quản trị). Xong việc bấm 👤 → **Thoát Quản trị**.
+- Người dùng chỉ thấy tab **AI** (để đăng nhập tài khoản AI của mình) và **Giới thiệu**.
+- Muốn quay lại chế độ bắt buộc tài khoản + Key: Quản trị vào **Cài đặt → Giao diện**, bật **Bắt buộc đăng nhập tài khoản để sử dụng**. Khi đó các mục dưới đây có hiệu lực.
 
-**Mở ứng dụng là vào màn hình Đăng nhập:**
+**Khi bật “Bắt buộc đăng nhập” — mở ứng dụng là vào màn hình Đăng nhập:**
 - **Quản trị** (`tranthanhphucbvdkgr`): đăng nhập đúng mật khẩu là vào, không cần Key, không cần nạp khóa ký. Khóa ký chỉ cần khi muốn **cấp Key / Mã tài khoản** cho người khác.
 - **Người dùng đã có tài khoản trên máy:** đăng nhập là vào, miễn Key hoặc Mã tài khoản còn hiệu lực. Hết hạn hoặc bị thu hồi thì ứng dụng chuyển sang màn hình kích hoạt kèm lý do.
 - **Chưa có tài khoản:** bấm **“Chưa có tài khoản? Kích hoạt Key / Mã tài khoản”** ở màn hình đăng nhập.
@@ -27,7 +30,7 @@ Văn phòng AI Agent: Giám đốc AI tiếp nhận yêu cầu, phân công cho 
 4. Người dùng mở trang web, dán Mã tài khoản vào ô **Bước 2**, bấm **Kích hoạt**, đăng nhập rồi đổi mật khẩu. Mã tài khoản **dùng được trên máy bất kỳ**.
 5. Người dùng cũ cũng cấp được mã: bấm **🔑 Mã TK** ở dòng của họ. Thu hồi mã: **Cài đặt → 👑 Cấp Key → Thu hồi**.
 
-**Phân quyền mục Cài đặt:** chỉ Quản trị thấy đủ các tab (AI, Skill, Nhân sự AI, Người dùng, Nhật ký, Sao lưu, Cấp Key). Người dùng chỉ thấy **Giao diện**, **Tài khoản của tôi**, **Giới thiệu**.
+**Phân quyền mục Cài đặt:** chỉ Quản trị thấy đủ các tab (AI, Skill, Nhân sự AI, Người dùng, Giao diện, Nhật ký, Sao lưu, Cấp Key). Người dùng chỉ thấy **AI** (tài khoản AI của mình), **Tài khoản của tôi** (khi bật bắt buộc đăng nhập) và **Giới thiệu**.
 
 **Người dùng xin Key:**
 1. Mở trang web, điền họ tên, **tên đăng nhập mong muốn**, đơn vị, số điện thoại/email, rồi bấm **Tạo mã yêu cầu**.
@@ -81,8 +84,13 @@ Sửa dự án: nút ✏️ ở thẻ dự án, trang dự án, hoặc cạnh ô
 | **Trực tuyến** | Gemini, Groq, OpenRouter, ChatGPT (OpenAI) hoặc Claude. Kết nối một hoặc nhiều nơi (xem bảng dưới). Khóa được mã hóa và lưu trên máy. |
 | **Ngoại tuyến – AI cục bộ** | Cài Ollama (ollama.com), chạy lệnh `ollama pull qwen2.5:3b` (máy ≥ 16 GB RAM có thể dùng `qwen2.5:7b`). Không cần Internet. |
 | **Tự động** (mặc định) | Có mạng và nội dung không nhạy cảm thì dùng AI trực tuyến. Mất mạng hoặc có thông tin định danh người bệnh thì dùng AI cục bộ. |
+| **Mô phỏng** | Chưa có AI: văn phòng vẫn chạy quy trình nhưng không viết được nội dung thật (chỉ báo cần kết nối AI). |
 
-**Kết nối AI trực tuyến bằng tài khoản đã đăng ký:** trong thẻ của từng nhà cung cấp, bấm **🔑 Đăng nhập & tạo khóa API**, đăng nhập tài khoản trên trang của hãng, tạo khóa rồi dán vào ô **Khóa API** và bấm **Lưu**. Bấm **📋** để tải danh sách model của tài khoản, **🔌 Kiểm tra kết nối** để thử.
+**Chỉ cần đăng nhập tài khoản (không cần khóa API):**
+1. **🔓 Đăng nhập tài khoản AI** (thẻ đầu tiên): bấm nút, đăng nhập hoặc tạo tài khoản Puter miễn phí trong cửa sổ bật lên. Sau đó dùng được các model ChatGPT (gpt-4o-mini, gpt-4o…), Claude, Gemini. Chọn model ở ô **Mô hình** hoặc bấm 📋. Mỗi tài khoản có hạn mức miễn phí do Puter cấp.
+2. **🌐 Dùng trang ChatGPT / Claude / Gemini đang đăng nhập** (kể cả gói Plus/Pro): bấm **Bật**. Khi giao việc, ứng dụng hiện một hộp có sẵn câu lệnh đầy đủ: bấm **Chép & mở ChatGPT** (hoặc Claude, Gemini), dán (Ctrl+V) vào ô chat, gửi, rồi chép câu trả lời dán lại vào ứng dụng và bấm **Xong**. Ở chế độ này toàn bộ việc gộp thành **một lần dán**.
+
+**Hoặc dùng khóa API:** trong thẻ của từng nhà cung cấp, bấm **🔑 Đăng nhập & tạo khóa API**, đăng nhập tài khoản trên trang của hãng, tạo khóa rồi dán vào ô **Khóa API** và bấm **Lưu**. Bấm **📋** để tải danh sách model của tài khoản, **🔌 Kiểm tra kết nối** để thử.
 
 | Nhà cung cấp | Chi phí | Lấy khóa |
 |---|---|---|
@@ -92,10 +100,11 @@ Sửa dự án: nút ✏️ ở thẻ dự án, trang dự án, hoặc cạnh ô
 | 🟢 OpenAI (ChatGPT) | Trả phí theo lượng dùng | platform.openai.com/api-keys |
 | ☁️ Anthropic Claude | Trả phí theo lượng dùng | console.anthropic.com/settings/keys |
 
-- Gói **ChatGPT Plus, Gemini (ứng dụng), Claude Pro** chỉ dùng trên trang của hãng, không cho ứng dụng khác dùng chung. Ứng dụng cần khóa API.
-- Khi một nơi hết lượt miễn phí hoặc báo lỗi, ứng dụng **tự chuyển sang nơi kế tiếp** đã kết nối (Quản trị bật/tắt và chọn nơi ưu tiên). Có thể chọn nhà cung cấp riêng cho từng phòng ở **Nhân sự AI**.
-- Người dùng thường cũng mở được thẻ AI để nhập khóa của riêng mình. Khóa đó chỉ dùng cho tài khoản của họ trên trình duyệt đó. Nếu họ chưa nhập, ứng dụng dùng khóa chung do Quản trị cài.
-| **Mô phỏng** | Chưa có AI: văn phòng vẫn chạy đủ quy trình với nội dung khung mẫu để chạy thử. |
+- Gói **ChatGPT Plus, Gemini (ứng dụng), Claude Pro** không cho ứng dụng khác gọi trực tiếp; muốn dùng chính các gói này thì dùng cách 🌐 sao chép – dán ở trên.
+- Bấm **⭐ Dùng nơi này trước** để chọn nơi dùng đầu tiên. Khi một nơi hết lượt miễn phí hoặc báo lỗi, ứng dụng **tự chuyển sang nơi kế tiếp** đã kết nối. Có thể chọn nhà cung cấp riêng cho từng phòng ở **Nhân sự AI**.
+- Người dùng tự đăng nhập tài khoản AI của mình ở **Cài đặt → AI** (hoặc bấm vào ô trạng thái AI trên thanh trên cùng).
+
+**AI làm thật theo yêu cầu:** Giám đốc AI xác định đúng **sản phẩm cuối** người dùng cần (bài viết, câu trả lời, văn bản, bảng, giáo án…), giao phòng phù hợp nhất viết trọn sản phẩm; Phòng Kiểm soát trả lại nếu bản nháp chỉ là kế hoạch/dàn ý trong khi người dùng yêu cầu sản phẩm khác; khi nhiều phòng cùng làm, Giám đốc AI ghép thành một sản phẩm hoàn chỉnh. Chỉ khi yêu cầu là "lập kế hoạch" thì kết quả mới là kế hoạch.
 
 **Dùng AI cục bộ trên bản web:** mỗi máy cần cho phép trang web gọi Ollama. Mở PowerShell, chạy lệnh dưới đây, rồi thoát Ollama (biểu tượng ở khay hệ thống → Quit) và mở lại:
 ```powershell

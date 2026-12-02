@@ -81,7 +81,7 @@ async function boot() {
   });
   const seen = sessionStorage.getItem("introSeen");
   if (APP.ui.introEvery || !(await DB.kget("introOnce"))) { if (!seen) return showIntro(); }
-  startAuth();
+  startApp();
 }
 function applyUi() {
   document.body.classList.toggle("light", APP.ui.theme === "light");
@@ -98,7 +98,7 @@ function showIntro() {
   const box = $("#intro"), v = $("#introVideo");
   box.classList.remove("hidden");
   $("#introStart").classList.remove("hidden"); v.classList.add("hidden"); v.currentTime = 0;
-  const done = () => { v.pause(); box.classList.add("hidden"); sessionStorage.setItem("introSeen", "1"); DB.kset("introOnce", true); if (!APP.user) startAuth(); };
+  const done = () => { v.pause(); box.classList.add("hidden"); sessionStorage.setItem("introSeen", "1"); DB.kset("introOnce", true); if (!APP.user) startApp(); };
   $("#introSkip").onclick = done;
   v.onended = done;
   v.onerror = done;
@@ -111,6 +111,24 @@ function showIntro() {
 }
 
 // ================= ĐĂNG NHẬP & THIẾT LẬP =================
+// Mặc định: dùng ngay không cần đăng nhập. Chỉ Quản trị đăng nhập (trong Cài đặt) để đổi cài đặt.
+// Quản trị có thể bật lại "Bắt buộc đăng nhập" (Cài đặt → Giao diện) để dùng hệ thống tài khoản + Key.
+const GUEST = () => ({ id: "khach", username: "khach", displayName: LANG === "vi" ? "Người dùng" : "User", unit: "", role: "approver", guest: true });
+async function startApp() {
+  if (!(await DB.get("users", OWNER_USER))) await seedDefaultAdmin();
+  await enforceRoles();
+  if (APP.ui.requireLogin) return startAuth();
+  enterApp(GUEST());
+}
+// Mở màn hình đăng nhập Quản trị từ Cài đặt
+function adminLogin() {
+  $("#app").classList.add("hidden");
+  $("#authScreen").classList.remove("hidden");
+  Office.attach($("#authBg"), false); Office.start();
+  localStorage.setItem("ttdh.lastUser", OWNER_USER);
+  renderAuth("login");
+}
+function backToGuest() { APP.user = null; startApp(); }
 async function startAuth() {
   $("#authScreen").classList.remove("hidden");
   Office.attach($("#authBg"), false); Office.start();
@@ -155,7 +173,7 @@ async function seedDefaultAdmin() {
 }
 // Kiểm tra Key định kỳ khi đang dùng
 // Quản trị và tài khoản do Quản trị tạo ngay trên máy này không cần Key
-const needsKey = u => u && u.username !== OWNER_USER && !(u.createdBy === OWNER_USER && !u.licenseKeyId);
+const needsKey = u => u && !u.guest && u.username !== OWNER_USER && !(u.createdBy === OWNER_USER && !u.licenseKeyId);
 setInterval(async () => {
   if (!APP.user || !needsKey(APP.user)) return;
   const lic = await License.check();
@@ -269,18 +287,20 @@ function renderAuth(view, extra = {}) {
     box.innerHTML = authHead() + `<h3>${t("recoveryTitle")}</h3><p class="muted">${t("recoveryDesc")}</p><div class="code-box">${extra.code}</div><button class="btn primary" style="width:100%" id="rc_ok">${t("savedIt")}</button>`;
     $("#rc_ok").onclick = () => extra.user ? enterApp(extra.user) : renderAuth("login");
   } else if (view === "login") {
-    box.innerHTML = authHead() + `
+    const open = !APP.ui.requireLogin;
+    box.innerHTML = authHead() + (open ? `<div class="msg info">🔐 ${LANG === "vi" ? "Đăng nhập Quản trị để thay đổi cài đặt. Người dùng không cần đăng nhập." : "Administrator sign-in for settings. Users do not need to sign in."}</div>` : "") + `
       <label class="f">${t("username")}</label><input class="inp" id="li_user" autocomplete="username" value="${esc(localStorage.getItem("ttdh.lastUser") || DEFAULT_ADMIN.username)}">
       <label class="f">${t("password")}</label>${pwField("li_pw")}
       <button class="btn primary mt" style="width:100%" id="li_go">${t("login")}</button>
       <div id="li_msg"></div>
-      <div class="row mt small" style="justify-content:space-between"><a href="#" id="li_act">🔐 ${LANG === "vi" ? "Chưa có tài khoản? Kích hoạt Key / Mã tài khoản" : "No account? Activate a key"}</a><a href="#" id="li_forgot">${t("forgot")}</a></div>
-      <p class="small muted">${LANG === "vi" ? "Tài khoản người dùng được tạo theo Key do Quản trị cấp. Chỉ tài khoản của tác giả có quyền Quản trị." : "User accounts come from keys issued by the administrator. Only the author's account is an administrator."}</p>`;
+      <div class="row mt small" style="justify-content:space-between">${open ? `<a href="#" id="li_back">← ${LANG === "vi" ? "Quay lại sử dụng (không cần đăng nhập)" : "Back to the app (no sign-in)"}</a>` : `<a href="#" id="li_act">🔐 ${LANG === "vi" ? "Chưa có tài khoản? Kích hoạt Key / Mã tài khoản" : "No account? Activate a key"}</a>`}<a href="#" id="li_forgot">${t("forgot")}</a></div>
+      ${open ? "" : `<p class="small muted">${LANG === "vi" ? "Tài khoản người dùng được tạo theo Key do Quản trị cấp. Chỉ tài khoản của tác giả có quyền Quản trị." : "User accounts come from keys issued by the administrator. Only the author's account is an administrator."}</p>`}`;
     $("#li_pw").setAttribute("autocomplete", "current-password");
     const go = () => doLogin($("#li_user").value.trim(), $("#li_pw").value);
     $("#li_go").onclick = go;
     $("#li_pw").onkeydown = e => { if (e.key === "Enter") go(); };
-    $("#li_act").onclick = e => { e.preventDefault(); renderAuth("license", { none: true }); };
+    if ($("#li_act")) $("#li_act").onclick = e => { e.preventDefault(); renderAuth("license", { none: true }); };
+    if ($("#li_back")) $("#li_back").onclick = e => { e.preventDefault(); backToGuest(); };
     $("#li_forgot").onclick = e => { e.preventDefault(); renderAuth("forgot"); };
     setTimeout(() => ($("#li_user").value ? $("#li_pw") : $("#li_user")).focus(), 50);
   } else if (view === "register") {
@@ -370,7 +390,8 @@ async function doLogin(username, pw) {
 }
 async function enterApp(u) {
   APP.user = u; APP.lastActive = Date.now();
-  await AI.load(u.username);
+  await AI.load(u.guest ? undefined : u.username);
+  $("#app").innerHTML = "";
   $("#authScreen").classList.add("hidden");
   $("#app").classList.remove("hidden");
   APP.projectId = (await DB.kget("lastProject")) || null;
@@ -384,11 +405,11 @@ async function logout(reason) {
   if (APP.user) await audit("logout", reason || "");
   APP.user = null; await AI.load();
   $("#app").classList.add("hidden"); $("#app").innerHTML = "";
-  startAuth();
+  startApp();
   if (reason) setTimeout(() => toast(reason, "warn", 8000), 300);
 }
 function checkIdle() {
-  if (!APP.user) return;
+  if (!APP.user || APP.user.guest) return;
   if (Date.now() - APP.lastActive > (APP.ui.idleMin || 30) * 60000) logout(t("autoLogout"));
 }
 
@@ -402,7 +423,7 @@ function renderShell() {
     <div class="brand"><div class="name">${t("appName")}</div><div class="sub">${t("author")}</div></div>
     <div class="tools">
       ${licPill()}
-      <span class="status-pill" id="statusPill" ${can("admin") ? `onclick="go('settings','ai')"` : ""}><span class="dot" id="statusDot"></span><span id="statusTxt"></span></span>
+      <span class="status-pill" id="statusPill" onclick="go('settings','ai')" style="cursor:pointer"><span class="dot" id="statusDot"></span><span id="statusTxt"></span></span>
       ${langSwitch()}
       <span class="bell"><button class="btn icon" id="bellBtn" title="${t("notifications")}">🔔</button><span class="cnt hidden" id="bellCnt"></span></span>
       <span class="user-menu"><button class="btn" id="userBtn">👤 ${esc(u.displayName)} ▾</button></span>
@@ -451,16 +472,22 @@ function userMenu() {
   if ($(".dropdown", host)) return $(".dropdown", host).remove();
   const d = document.createElement("div");
   d.className = "dropdown";
-  d.innerHTML = `<div class="head"><b>${esc(APP.user.displayName)}</b><br><span class="small muted">${esc(APP.user.username)} · ${t("r_" + APP.user.role)}</span></div>
+  const g = APP.user.guest, vi = LANG === "vi";
+  d.innerHTML = g ? `<div class="head"><b>${esc(APP.user.displayName)}</b><br><span class="small muted">${vi ? "Không cần đăng nhập" : "No sign-in needed"}</span></div>
+    <button data-a="admin">🔐 ${vi ? "Đăng nhập Quản trị" : "Administrator sign-in"}</button>
+    <button data-a="ai">🤖 ${vi ? "Đăng nhập tài khoản AI" : "Sign in to an AI account"}</button>`
+    : `<div class="head"><b>${esc(APP.user.displayName)}</b><br><span class="small muted">${esc(APP.user.username)} · ${t("r_" + APP.user.role)}</span></div>
     <button data-a="acc">🔑 ${t("myAccount")} / ${t("changePw")}</button>
     <button data-a="theme">${APP.ui.theme === "dark" ? "☀️ " + t("light") : "🌙 " + t("dark")}</button>
-    <button data-a="out">🚪 ${t("logout")}</button>`;
+    <button data-a="out">🚪 ${APP.ui.requireLogin ? t("logout") : (vi ? "Thoát Quản trị" : "Leave admin mode")}</button>`;
   host.appendChild(d);
   d.onclick = e => {
     const a = e.target.closest("button")?.dataset.a; d.remove();
     if (a === "acc") go("settings", "account");
     if (a === "theme") { APP.ui.theme = APP.ui.theme === "dark" ? "light" : "dark"; DB.kset("ui", APP.ui); applyUi(); }
     if (a === "out") logout();
+    if (a === "admin") adminLogin();
+    if (a === "ai") go("settings", "ai");
   };
   setTimeout(() => document.addEventListener("click", () => d.remove(), { once: true }), 0);
 }
@@ -712,7 +739,7 @@ const Orch = {
     }
     // Hướng dẫn dự án + Skill phù hợp (giống Projects trên Claude)
     const project = await DB.get("projects", tk.projectId);
-    const isLocal = prov === "local";
+    const isLocal = prov === "local" || (prov === "cloud" && AI.isManual()); // AI cục bộ và chế độ sao chép – dán: câu lệnh gọn
     let picked = Skills.pick(tk.request + "\n" + String(user).slice(0, 2500), agentId, project, isLocal ? 1 : 3);
     // skill do Giám đốc AI chỉ định cho việc này được ưu tiên
     const assigned = extraSkills.map(id => Skills.get(id)).filter(s => s && (Skills.isOn(s) || (project && project.skillMode === "custom" && (project.skills || []).includes(s.id))));
@@ -764,6 +791,9 @@ const Orch = {
       this.log(tk, agentLabel("director"), (vi ? "Đã tiếp nhận nhiệm vụ " : "Task received ") + tk.code, "sys");
       await sleep(1800); await this.gate(tk);
 
+      // Sao chép – dán qua trang web AI: chỉ một câu lệnh
+      if (AI.isManual() && AI.route(this.agent("director"), { force: tk.force }) === "cloud") return await this.singleShot(tk, project);
+
       // PHÂN TÍCH + PHÂN CÔNG
       if (!tk.plan || tk.answers.length > (tk.planAnswers || 0)) {
         await this.save(tk, { status: "ANALYZING" });
@@ -773,7 +803,7 @@ const Orch = {
         // Danh mục skill để Giám đốc AI giao cho từng phòng (chỉ khi dùng Claude — AI cục bộ có ngữ cảnh ngắn)
         const pool = project && project.skillMode === "custom" ? (project.skills || []).map(id => Skills.get(id)).filter(Boolean) : Skills.enabled();
         const catalog = AI.route(this.agent("director"), { force: tk.force }) === "cloud" && pool.length ? "\n\nDANH MỤC SKILL (id — mô tả). Với mỗi việc con, chọn 0–3 skill phù hợp nhất và ghi vào \"skills\":\n" + pool.map(s => `- ${s.id} — ${(s.description || "").slice(0, 160)}`).join("\n") : "";
-        const u = `YÊU CẦU CỦA NGƯỜI DÙNG:\n${tk.request}\n\n${tk.answers.length ? "THÔNG TIN BỔ SUNG TỪ NGƯỜI DÙNG:\n" + tk.answers.join("\n") + "\n\n" : ""}DỰ ÁN: ${project ? project.name + " – " + (project.desc || "") + " – Đơn vị: " + (project.unit || "") : ""}\n\nTRÍCH TÀI LIỆU DỰ ÁN:\n${ctx || "(không có tài liệu)"}\n\nCÁC PHÒNG CÓ THỂ GIAO VIỆC:\n${deptList}${catalog}\n\nHãy phân tích và lập kế hoạch. Trả về DUY NHẤT một JSON:\n{"analysis":"…","product_type":"…","missing_info":["…"],"ask_user":false,"question":"","subtasks":[{"dept":"<id phòng>","instruction":"<chỉ đạo cụ thể>","skills":["<id skill>"]}]}\nQuy tắc: tối đa 5 việc con, sắp theo thứ tự thực hiện; chỉ đặt ask_user=true khi thiếu thông tin then chốt khiến không thể bắt đầu (thiếu số liệu thì KHÔNG hỏi mà để các phòng gắn nhãn [CHƯA ĐỦ DỮ LIỆU]).`;
+        const u = `YÊU CẦU CỦA NGƯỜI DÙNG:\n${tk.request}\n\n${tk.answers.length ? "THÔNG TIN BỔ SUNG TỪ NGƯỜI DÙNG:\n" + tk.answers.join("\n") + "\n\n" : ""}DỰ ÁN: ${project ? project.name + " – " + (project.desc || "") + " – Đơn vị: " + (project.unit || "") : ""}\n\nTRÍCH TÀI LIỆU DỰ ÁN:\n${ctx || "(không có tài liệu)"}\n\nCÁC PHÒNG CÓ THỂ GIAO VIỆC:\n${deptList}${catalog}\n\nHãy phân tích yêu cầu và phân công để THỰC HIỆN yêu cầu (không phải lập kế hoạch cho người dùng). Trả về DUY NHẤT một JSON:\n{"analysis":"…","deliverable":"<mô tả chính xác sản phẩm cuối người dùng muốn nhận, VD: 'bài phát biểu khai mạc hội nghị, khoảng 600 từ'>","product_type":"…","missing_info":["…"],"ask_user":false,"question":"","subtasks":[{"dept":"<id phòng>","instruction":"<chỉ đạo cụ thể: viết nội dung gì, gồm những ý nào>","skills":["<id skill>"]}]}\nQuy tắc: (1) Sản phẩm cuối phải ĐÚNG loại người dùng yêu cầu: hỏi gì trả lời nấy, yêu cầu viết bài thì viết bài, yêu cầu bảng thì lập bảng; CHỈ làm kế hoạch khi người dùng yêu cầu kế hoạch. (2) Việc con đầu tiên giao cho phòng phù hợp nhất để VIẾT TRỌN sản phẩm chính; chỉ thêm phòng khác khi yêu cầu thật sự có phần riêng (bảng kinh phí, nội dung slide, bộ câu hỏi…). Yêu cầu đơn giản → 1 việc con. (3) Chỉ đạo phải nêu rõ phòng cần VIẾT RA nội dung hoàn chỉnh và chép lại đủ các ý, định dạng, độ dài trong yêu cầu. (4) Tối đa 5 việc con, sắp theo thứ tự thực hiện. (5) Chỉ đặt ask_user=true khi thiếu thông tin then chốt khiến không thể bắt đầu (thiếu số liệu thì KHÔNG hỏi mà để các phòng gắn nhãn [CHƯA ĐỦ DỮ LIỆU]).`;
         const r = await this.ai(tk, "director", u, 1500);
         await this.gate(tk);
         let plan = r.sim ? SIM.plan(tk.request) : extractJson(r.text);
@@ -820,7 +850,7 @@ const Orch = {
           const a = this.agent(st.dept);
           const ctx = await this.context(tk, tk.request + " " + st.instruction, AI.route(a, { force: tk.force }) === "local" ? 4500 : 16000);
           const prev = tk.subtasks.filter((s, j) => j !== i && s.output).map(s => `--- Kết quả của ${agentShort(s.dept)} ---\n${s.output.slice(0, 3000)}`).join("\n\n");
-          const u = `NHIỆM VỤ ${tk.code} — YÊU CẦU GỐC CỦA NGƯỜI DÙNG:\n${tk.request}\n${tk.answers.length ? "\nTHÔNG TIN BỔ SUNG: " + tk.answers.join(" | ") : ""}\n\nCHỈ ĐẠO CỦA GIÁM ĐỐC CHO ${a.dept.toUpperCase()}:\n${st.instruction}\n\nDỰ ÁN: ${project ? project.name + " – Đơn vị: " + (project.unit || "[CHƯA ĐỦ DỮ LIỆU]") : ""}\n\nTÀI LIỆU DỰ ÁN (chỉ được dùng nguồn này làm căn cứ):\n${ctx || "(Dự án chưa có tài liệu đầu vào)"}\n\n${prev ? "KẾT QUẢ CÁC PHÒNG KHÁC (để thống nhất):\n" + prev + "\n\n" : ""}${qaFeedback && (!qaFeedback.dept || qaFeedback.dept === st.dept) ? "YÊU CẦU SỬA (từ Phòng Kiểm soát/Người phê duyệt):\n" + qaFeedback.reason + "\nBản trước của bạn:\n" + (st.output || "").slice(0, 5000) + "\n\n" : ""}Hãy trình bày SẢN PHẨM hoàn chỉnh bằng Markdown (tiêu đề #, ##; bảng Markdown khi có số liệu). Sau sản phẩm, thêm mục "### GHI CHÚ CHO GIÁM ĐỐC" liệt kê vấn đề cần quyết định và thông tin cần xác minh.`;
+          const u = `NHIỆM VỤ ${tk.code} — YÊU CẦU GỐC CỦA NGƯỜI DÙNG:\n${tk.request}\n${tk.answers.length ? "\nTHÔNG TIN BỔ SUNG: " + tk.answers.join(" | ") : ""}${tk.plan && tk.plan.deliverable ? "\n\nSẢN PHẨM CUỐI NGƯỜI DÙNG CẦN NHẬN: " + tk.plan.deliverable : ""}\n\nCHỈ ĐẠO CỦA GIÁM ĐỐC CHO ${a.dept.toUpperCase()}:\n${st.instruction}\n\nDỰ ÁN: ${project ? project.name + " – Đơn vị: " + (project.unit || "[CHƯA ĐỦ DỮ LIỆU]") : ""}\n\nTÀI LIỆU DỰ ÁN (chỉ được dùng nguồn này làm căn cứ):\n${ctx || "(Dự án chưa có tài liệu đầu vào)"}\n\n${prev ? "KẾT QUẢ CÁC PHÒNG KHÁC (để thống nhất):\n" + prev + "\n\n" : ""}${qaFeedback && (!qaFeedback.dept || qaFeedback.dept === st.dept) ? "YÊU CẦU SỬA (từ Phòng Kiểm soát/Người phê duyệt):\n" + qaFeedback.reason + "\nBản trước của bạn:\n" + (st.output || "").slice(0, 5000) + "\n\n" : ""}Hãy VIẾT NGAY nội dung hoàn chỉnh của phần việc được giao — chính là sản phẩm người dùng sẽ dùng (không viết kế hoạch thực hiện, không mô tả cách làm, không hỏi lại), bám sát từng ý của yêu cầu gốc. Trình bày bằng Markdown (tiêu đề #, ##; bảng Markdown khi có số liệu). Sau sản phẩm, thêm mục "### GHI CHÚ CHO GIÁM ĐỐC" liệt kê vấn đề cần quyết định và thông tin cần xác minh.`;
           const r = await this.ai(tk, st.dept, u, undefined, st.skills || []);
           await this.gate(tk);
           if (r.sim) await sleep(2500);
@@ -842,7 +872,7 @@ const Orch = {
         await this.save(tk, { status: "QA" });
         Office.emit("qa", { from: tk.subtasks[tk.subtasks.length - 1].dept });
         const drafts = tk.subtasks.map(s => `=== ${s.dept} (${agentShort(s.dept)}) ===\n${s.output}`).join("\n\n");
-        const qu = `YÊU CẦU GỐC: ${tk.request}\n\nCÁC BẢN NHÁP CẦN KIỂM TRA:\n${drafts.slice(0, 40000)}\n\nĐối chiếu danh sách kiểm tra. Trả về DUY NHẤT JSON:\n{"pass":true,"issues":[{"dept":"<id>","problem":"…"}],"return_to":null,"reason":"","unverified":["các thông tin cần xác minh / chưa đủ dữ liệu"]}\nChỉ đặt pass=false và return_to=<id phòng> khi có lỗi nghiêm trọng (sai yêu cầu, bịa căn cứ/số liệu, mâu thuẫn, sai phép tính). Thiếu dữ liệu đã được gắn nhãn thì KHÔNG coi là lỗi.`;
+        const qu = `YÊU CẦU GỐC: ${tk.request}\n\nCÁC BẢN NHÁP CẦN KIỂM TRA:\n${drafts.slice(0, 40000)}\n\nĐối chiếu danh sách kiểm tra, TRƯỚC HẾT: bản nháp có phải là sản phẩm thật đúng loại người dùng yêu cầu và đáp ứng đủ các ý của yêu cầu không (nếu chỉ là kế hoạch/dàn ý/hướng dẫn cách làm trong khi người dùng yêu cầu sản phẩm khác → lỗi nghiêm trọng, trả lại). Trả về DUY NHẤT JSON:\n{"pass":true,"issues":[{"dept":"<id>","problem":"…"}],"return_to":null,"reason":"","unverified":["các thông tin cần xác minh / chưa đủ dữ liệu"]}\nChỉ đặt pass=false và return_to=<id phòng> khi có lỗi nghiêm trọng (sai yêu cầu, bịa căn cứ/số liệu, mâu thuẫn, sai phép tính). Thiếu dữ liệu đã được gắn nhãn thì KHÔNG coi là lỗi.`;
         const qr = await this.ai(tk, "qa", qu, 1500);
         await this.gate(tk);
         if (qr.sim) await sleep(3000);
@@ -868,11 +898,50 @@ const Orch = {
       Office.emit("handoff", { from: "qa", to: "director" });
       await sleep(1500);
       tk.document = this.joinDocument(tk);
+      // Nhiều phòng cùng làm: Giám đốc AI ghép thành MỘT sản phẩm hoàn chỉnh đúng yêu cầu (AI cục bộ chạy chậm nên chỉ nối các phần)
+      const withOut = tk.subtasks.filter(s => s.output && s.output.trim());
+      if (withOut.length > 1 && AI.route(this.agent("director"), { force: tk.force }) === "cloud") {
+        try {
+          this.log(tk, agentLabel("director"), vi ? "Ghép các phần thành sản phẩm hoàn chỉnh." : "Assembling the final product.", "sys");
+          const au = `YÊU CẦU GỐC CỦA NGƯỜI DÙNG:\n${tk.request}\n${tk.plan.deliverable ? "SẢN PHẨM CẦN GIAO: " + tk.plan.deliverable + "\n" : ""}\nCÁC PHẦN DO CÁC PHÒNG VIẾT:\n${withOut.map(s => `=== ${agentShort(s.dept)} ===\n${s.output}`).join("\n\n").slice(0, 60000)}\n\nGhép các phần trên thành MỘT sản phẩm hoàn chỉnh, đúng loại và đúng yêu cầu gốc, sẵn sàng sử dụng: giữ nguyên nội dung và số liệu, sắp xếp hợp lý, bỏ phần trùng lặp, thống nhất văn phong; phần phụ (bảng kinh phí, câu hỏi…) đặt thành phụ lục nếu phù hợp. Không thêm lời bình luận, không viết báo cáo về quá trình. Chỉ trả về sản phẩm bằng Markdown.`;
+          const ar = await this.ai(tk, "director", au, 8000);
+          if (ar.text && ar.text.trim().length > 200) tk.document = ar.text.trim();
+        } catch (e) { if (e.name === "AbortError" || e.cancel) throw e; console.warn(e); }
+      }
       const notes = tk.subtasks.map(s => `- ${agentShort(s.dept)}: ${s.note || "(không có ghi chú)"}`).join("\n");
       const su = `YÊU CẦU: ${tk.request}\nKẾ HOẠCH: ${tk.plan.analysis || ""}\nCÁC PHÒNG ĐÃ THỰC HIỆN:\n${tk.subtasks.map(s => "- " + agentShort(s.dept) + ": " + s.instruction).join("\n")}\nGHI CHÚ CÁC PHÒNG:\n${notes}\nKẾT QUẢ KIỂM SOÁT: ${JSON.stringify(tk.qa).slice(0, 3000)}\n\nViết BÁO CÁO KẾT QUẢ gửi người quản lý theo ĐÚNG 6 mục (tiêu đề ##):\n## 1. NHIỆM VỤ ĐÃ TIẾP NHẬN\n## 2. CÁC BƯỚC ĐÃ THỰC HIỆN\n## 3. KẾT QUẢ\n## 4. TỆP / NỘI DUNG ĐỀ XUẤT\n## 5. VẤN ĐỀ CẦN NGƯỜI QUẢN LÝ QUYẾT ĐỊNH\n## 6. THÔNG TIN CẦN XÁC MINH / CHƯA ĐỦ DỮ LIỆU\nNgắn gọn, không chép lại toàn văn sản phẩm.`;
       const sr = await this.ai(tk, "director", su, 1800);
       tk.report = sr.sim ? this.simReport(tk) : sr.text;
-      const medical = tk.subtasks.some(s => s.dept === "medical") || /chẩn đoán|điều trị|phác đồ|thuốc/i.test(tk.request);
+      await this.finish(tk);
+    } catch (e) { await this.fail(tk, e); }
+  },
+  // Chế độ sao chép – dán: gộp cả quy trình vào MỘT câu lệnh để người dùng chỉ dán một lần
+  async singleShot(tk, project) {
+    const vi = LANG === "vi";
+    const dept = SIM.pickDepts(tk.request)[0];
+    await this.save(tk, { status: "WORKING" });
+    Office.emit("dept_start", { dept }); Office.emit("working", { dept, text: tk.request.slice(0, 80) });
+    const ctx = await this.context(tk, tk.request, 12000);
+    const fix = tk.feedback && tk.document ? `\n\nBẢN TRƯỚC:\n${tk.document.slice(0, 8000)}\n\nYÊU CẦU SỬA CỦA NGƯỜI PHÊ DUYỆT: ${tk.feedback}` : "";
+    const u = `YÊU CẦU CỦA NGƯỜI DÙNG:\n${tk.request}${tk.answers.length ? "\nTHÔNG TIN BỔ SUNG: " + tk.answers.join(" | ") : ""}\n\nDỰ ÁN: ${project ? project.name + " – Đơn vị: " + (project.unit || "") : ""}\n\nTÀI LIỆU DỰ ÁN (chỉ dùng nguồn này làm căn cứ):\n${ctx || "(không có tài liệu)"}${fix}\n\nHãy THỰC HIỆN NGAY yêu cầu trên: viết ra sản phẩm hoàn chỉnh đúng loại người dùng cần, bám sát từng ý, định dạng, độ dài của yêu cầu, dùng được ngay. Không viết kế hoạch thực hiện hay hướng dẫn cách làm (trừ khi được yêu cầu), không hỏi lại. Trình bày bằng Markdown. Cuối cùng thêm mục "### GHI CHÚ CHO GIÁM ĐỐC" liệt kê vấn đề cần quyết định và thông tin cần xác minh.`;
+    const r = await this.ai(tk, dept, u, 8000);
+    const out = r.text || "";
+    const k = out.search(/#{2,4}\s*GHI CHÚ CHO GIÁM ĐỐC|#{2,4}\s*NOTES FOR THE DIRECTOR/i);
+    const output = (k >= 0 ? out.slice(0, k) : out).trim(), note = k >= 0 ? out.slice(k).replace(/^#+.*\n/, "").trim() : "";
+    tk.plan = { analysis: vi ? "Thực hiện một bước qua trang web AI (sao chép – dán)." : "Single step via web AI.", deliverable: "" };
+    tk.subtasks = [{ dept, instruction: tk.request, skills: [], status: "done", output, note, rejects: 0, provider: r.model }];
+    tk.qa = { pass: true, issues: [], unverified: [] }; tk.feedback = "";
+    tk.document = output;
+    this.log(tk, agentLabel(dept), (vi ? "Đã hoàn thành" : "Completed") + " (" + r.model + ")", "sys");
+    Office.emit("dept_done", { dept });
+    tk.report = vi ? `## 1. NHIỆM VỤ ĐÃ TIẾP NHẬN\n${tk.code}: ${tk.request}\n\n## 2. CÁC BƯỚC ĐÃ THỰC HIỆN\n- ${agentShort(dept)} thực hiện qua trang web AI (sao chép – dán).\n\n## 3. KẾT QUẢ\nĐã có sản phẩm (tab Văn bản tổng hợp).\n\n## 4. TỆP / NỘI DUNG ĐỀ XUẤT\n- Xuất Word / Excel / PowerPoint / PDF sau khi phê duyệt.\n\n## 5. VẤN ĐỀ CẦN NGƯỜI QUẢN LÝ QUYẾT ĐỊNH\n${note || "- Không có."}\n\n## 6. THÔNG TIN CẦN XÁC MINH / CHƯA ĐỦ DỮ LIỆU\n- Các mục gắn nhãn [CẦN XÁC MINH], [CHƯA ĐỦ DỮ LIỆU] trong sản phẩm.`
+      : `## 1. TASK\n${tk.code}: ${tk.request}\n\n## 2. STEPS\n- Done via web AI (copy–paste).\n\n## 3. RESULT\nSee document.\n\n## 4. FILES\nExport after approval.\n\n## 5. DECISIONS\n${note || "-"}\n\n## 6. TO VERIFY\n- Labelled items.`;
+    await this.finish(tk);
+  },
+  async finish(tk) {
+    const vi = LANG === "vi";
+    {
+      const medical = tk.subtasks.some(s => s.dept === "medical") || /chẩn đoán|điều trị|phác đồ|liều dùng|(?<!thầy )thuốc/i.test(tk.request);
       if (medical && !tk.document.includes(t("disclaimer"))) tk.document += `\n\n*${t("disclaimer")}*`;
       tk.versions.push({ ts: Date.now(), document: tk.document, note: (vi ? "Bản do AI soạn" : "AI draft") + (tk.returns ? ` (${tk.returns}× QA)` : ""), by: "AI" });
       tk.processMs = Date.now() - tk.startedAt;
@@ -883,7 +952,10 @@ const Orch = {
       if ("Notification" in window && Notification.permission === "granted" && document.hidden) new Notification(t("appName"), { body: t("taskDone", { id: tk.code }), icon: "assets/logo-128.png" });
       await audit("task_ready", tk.code);
       setTimeout(() => { if (!this.current) Office.emit("idle"); }, 12000);
-    } catch (e) {
+    }
+  },
+  async fail(tk, e) {
+    {
       if (e.message === "__cancel" || e.name === "AbortError") { Office.emit("idle"); return; }
       console.error(e);
       const at = tk.status;
@@ -1233,10 +1305,13 @@ function pgOrg(el) {
 
 // ================= CÀI ĐẶT =================
 async function pgSettings(el) {
-  const tabs = [["ai", t("tabAI"), "user"], ["skills", "🧠 Skill", "admin"], ["staff", t("tabStaff"), "admin"], ["users", t("tabUsers"), "admin"], ["ui", t("tabUI"), "viewer"], ["account", t("myAccount"), "viewer"], ["log", t("tabLog"), "admin"], ["backup", t("tabBackup"), "admin"], ["about", t("tabAbout"), "viewer"], ...(License.ownerKey ? [["issue", "👑 " + (LANG === "vi" ? "Cấp Key" : "Issue keys"), "admin"]] : [])].filter(x => can(x[2]));
+  const tabs = [["ai", t("tabAI"), "user"], ["skills", "🧠 Skill", "admin"], ["staff", t("tabStaff"), "admin"], ["users", t("tabUsers"), "admin"], ["ui", t("tabUI"), "admin"], ...(APP.user.guest ? [] : [["account", t("myAccount"), "viewer"]]), ["log", t("tabLog"), "admin"], ["backup", t("tabBackup"), "admin"], ["about", t("tabAbout"), "viewer"], ...(License.ownerKey ? [["issue", "👑 " + (LANG === "vi" ? "Cấp Key" : "Issue keys"), "admin"]] : [])].filter(x => can(x[2]));
   let cur = APP.sub && tabs.find(x => x[0] === APP.sub) ? APP.sub : tabs[0][0];
-  el.innerHTML = `<div class="page-title"><h2>⚙️ ${t("settings")}</h2></div><div class="tabs">${tabs.map(([k, l]) => `<button data-k="${k}" class="${k === cur ? "on" : ""}">${esc(l)}</button>`).join("")}</div><div id="setBody"></div>`;
+  const vi = LANG === "vi";
+  const adm = can("admin") ? `<span class="badge b-ok">👑 ${vi ? "Đang ở chế độ Quản trị" : "Admin mode"}</span>` : `<button class="btn gold" id="setAdminLogin">🔐 ${vi ? "Đăng nhập Quản trị để thay đổi toàn bộ cài đặt" : "Administrator sign-in for all settings"}</button>`;
+  el.innerHTML = `<div class="page-title row" style="justify-content:space-between"><h2>⚙️ ${t("settings")}</h2>${adm}</div><div class="tabs">${tabs.map(([k, l]) => `<button data-k="${k}" class="${k === cur ? "on" : ""}">${esc(l)}</button>`).join("")}</div><div id="setBody"></div>`;
   $$(".tabs button", el).forEach(b => b.onclick = () => { APP.sub = b.dataset.k; pgSettings(el); });
+  if ($("#setAdminLogin")) $("#setAdminLogin").onclick = adminLogin;
   const body = $("#setBody");
   ({ ai: setAI, skills: setSkills, staff: setStaff, users: setUsers, ui: setUI, account: setAccount, log: setLog, backup: setBackup, about: setAbout, issue: setIssue }[cur])(body);
 }
@@ -1313,7 +1388,23 @@ async function setAI(b) {
   const c = AI.cfg, ol = admin ? await AI.checkOllama() : { ok: false, models: [] };
   const saved = p => AI.keyScope[p] === "own" ? (vi ? "đã lưu – khóa của bạn" : "saved – yours") : AI.keyScope[p] === "global" ? (vi ? "đang dùng khóa chung do Quản trị cài" : "using admin's shared key") : "";
   const order = AI.cloudOrder();
-  const card = p => { const P = CLOUD[p]; return `<div class="card" data-prov="${p}">
+  const star = p => AI.keys[p] && order[0] !== p ? `<button class="btn sm" data-first="${p}">⭐ ${vi ? "Dùng nơi này trước" : "Use first"}</button>` : AI.keys[p] && order[0] === p ? `<span class="badge b-ok">⭐ ${vi ? "Đang dùng trước tiên" : "Used first"}</span>` : "";
+  const card = p => { const P = CLOUD[p];
+    if (P.manual) return `<div class="card" data-prov="${p}" style="border-color:var(--gold)">
+      <h3>${P.icon} ${esc(P.name)} ${AI.keys[p] ? `<span class="badge b-new">● ${vi ? "Đang bật" : "On"}</span>` : ""}</h3>
+      <p class="small muted">${esc(P.note[vi ? "vi" : "en"])}</p>
+      <div class="row">${AI.keys[p] ? `<button class="btn danger" data-web="off">${vi ? "Tắt chế độ này" : "Turn off"}</button>` : `<button class="btn gold" data-web="on">🌐 ${vi ? "Bật — dùng tài khoản ChatGPT / Claude / Gemini của tôi" : "Turn on"}</button>`}${star(p)}</div>
+      <div class="row mt small"><a href="https://chatgpt.com" target="_blank" rel="noopener">ChatGPT ↗</a> · <a href="https://claude.ai" target="_blank" rel="noopener">Claude ↗</a> · <a href="https://gemini.google.com" target="_blank" rel="noopener">Gemini ↗</a> <span class="muted">${vi ? "(đăng nhập sẵn tài khoản trên trình duyệt này)" : "(sign in there first)"}</span></div></div>`;
+    if (P.login) return `<div class="card" data-prov="${p}" style="border-color:var(--gold)">
+      <h3>${P.icon} ${esc(P.name)} <span class="badge b-ok">${vi ? "Miễn phí trong hạn mức" : "Free tier"}</span>${AI.keys[p] ? ` <span class="badge b-new">● ${vi ? "Đã đăng nhập" : "Signed in"}</span>` : ""}</h3>
+      <p class="small muted">${esc(P.note[vi ? "vi" : "en"])}</p>
+      <div class="row">${AI.keys[p] ? `<span class="small">👤 ${esc(AI.keys[p].replace(/^session:/, ""))}</span><button class="btn sm" data-puter="out">${vi ? "Đăng xuất" : "Sign out"}</button>` : `<button class="btn gold" data-puter="in" style="font-size:1.05em">🔓 ${vi ? "Đăng nhập tài khoản AI" : "Sign in"}</button>`}${star(p)}</div>
+      <label class="f">${vi ? "Mô hình (ChatGPT / Claude / Gemini…)" : "Model"}</label>
+      <div class="row"><input class="inp grow" id="m_${p}" list="dl_${p}" value="${esc(c.models[p] || "")}" placeholder="${P.def}"><button class="btn sm" data-list="${p}" title="${vi ? "Tải danh sách model" : "Load models"}">📋</button></div>
+      <datalist id="dl_${p}">${P.models.map(m => `<option value="${m}">`).join("")}</datalist>
+      <div class="row mt"><button class="btn" data-test="${p}">🔌 ${t("testConn")}</button></div>
+      <div class="small mt" id="r_${p}"></div></div>`;
+    return `<div class="card" data-prov="${p}">
       <h3>${P.icon} ${esc(P.name)} ${P.free ? `<span class="badge b-ok">${vi ? "Miễn phí trong hạn mức" : "Free tier"}</span>` : `<span class="badge b-wait">${vi ? "Trả phí theo lượng dùng" : "Paid"}</span>`}${AI.keys[p] ? ` <span class="badge b-new">● ${vi ? "Đã kết nối" : "Connected"}</span>` : ""}</h3>
       <p class="small muted">${esc(P.note[vi ? "vi" : "en"])}</p>
       <div class="row">${P.oauth ? `<button class="btn gold" data-oauth="${p}">🔐 ${vi ? "Đăng nhập bằng tài khoản " + P.short : "Sign in with " + P.short}</button>` : ""}
@@ -1322,12 +1413,13 @@ async function setAI(b) {
       <label class="f">${vi ? "Mô hình" : "Model"}</label>
       <div class="row"><input class="inp grow" id="m_${p}" list="dl_${p}" value="${esc(c.models[p] || "")}" placeholder="${P.def || (vi ? "tự chọn model miễn phí" : "auto-pick free model")}"><button class="btn sm" data-list="${p}" title="${vi ? "Tải danh sách model của tài khoản" : "Load models"}">📋</button></div>
       <datalist id="dl_${p}">${P.models.map(m => `<option value="${m}">`).join("")}</datalist>
-      <div class="row mt"><button class="btn" data-test="${p}">🔌 ${t("testConn")}</button>${AI.keyScope[p] === "own" || (admin && AI.keyScope[p] === "global") ? `<button class="btn sm danger" data-del="${p}">🗑 ${vi ? "Xóa khóa" : "Remove key"}</button>` : ""}</div>
+      <div class="row mt"><button class="btn" data-test="${p}">🔌 ${t("testConn")}</button>${star(p)}${AI.keyScope[p] === "own" || ((admin || APP.user.guest) && AI.keyScope[p] === "global") ? `<button class="btn sm danger" data-del="${p}">🗑 ${vi ? "Xóa khóa" : "Remove key"}</button>` : ""}</div>
       <div class="small mt" id="r_${p}"></div></div>`; };
+  if (!window.puter) AI.loadPuter().catch(() => { }); // tải sẵn để nút Đăng nhập mở cửa sổ ngay
   b.innerHTML = `<div class="msg info">${vi
-      ? "💡 <b>Dùng tài khoản AI đã đăng ký:</b> bấm “Đăng nhập & tạo khóa API” → đăng nhập tài khoản của bạn trên trang của hãng → tạo khóa → dán vào ô Khóa API. Riêng OpenRouter đăng nhập trực tiếp được. <br>⚠ Gói ChatGPT Plus / Gemini (ứng dụng) / Claude Pro chỉ dùng trên trang của hãng, <b>không cho ứng dụng khác dùng chung</b>. Muốn miễn phí: dùng <b>Gemini, Groq hoặc OpenRouter (model “:free”)</b>. Khi một nơi hết lượt miễn phí, ứng dụng tự chuyển sang nơi kế tiếp đã kết nối."
-      : "💡 Sign in on the provider's site, create an API key and paste it here (OpenRouter supports direct sign-in). Consumer subscriptions (ChatGPT Plus, Gemini app, Claude Pro) cannot be shared with other apps. Free options: Gemini, Groq, OpenRouter “:free” models. When one provider's free quota runs out, the app switches to the next connected one."}
-      ${admin ? "" : `<br>🔒 ${vi ? "Khóa bạn nhập chỉ dùng cho tài khoản của bạn trên trình duyệt này." : "Keys you enter are used only by your account in this browser."}`}</div>
+      ? "💡 <b>Cách nhanh nhất — chỉ cần đăng nhập tài khoản:</b><br>① <b>🔓 Đăng nhập tài khoản AI</b> (thẻ đầu tiên): đăng nhập một lần là dùng được các model ChatGPT, Claude, Gemini, không cần khóa API.<br>② <b>🌐 Dùng trang ChatGPT / Claude / Gemini</b> bạn đang đăng nhập (kể cả gói Plus/Pro): ứng dụng soạn sẵn câu lệnh, bạn dán vào trang AI rồi dán câu trả lời lại.<br>③ Hoặc dùng <b>khóa API</b> (Gemini, Groq, OpenRouter có hạn mức miễn phí). Khi một nơi hết lượt, ứng dụng tự chuyển sang nơi kế tiếp đã kết nối."
+      : "💡 Quickest: ① Sign in to an AI account (first card) to use ChatGPT, Claude and Gemini models without an API key. ② Use the ChatGPT / Claude / Gemini website you are signed in to (copy–paste). ③ Or use API keys."}
+      ${admin || APP.user.guest ? "" : `<br>🔒 ${vi ? "Khóa bạn nhập chỉ dùng cho tài khoản của bạn trên trình duyệt này." : "Keys you enter are used only by your account in this browser."}`}</div>
     ${order.length ? `<p class="small">${vi ? "Thứ tự sử dụng hiện tại" : "Current order"}: <b>${order.map(p => CLOUD[p].short).join(" → ")}</b></p>` : ""}
     <div class="grid mt" style="grid-template-columns:repeat(auto-fill,minmax(340px,1fr))">
     ${admin ? `<div class="card"><h3>🧠 ${t("aiMode")}</h3>
@@ -1353,8 +1445,8 @@ async function setAI(b) {
       c.ollamaUrl = $("#ai_ourl").value.trim(); c.ollamaModel = $("#ai_omodel").value.trim();
     }
     for (const p of CLOUD_IDS) {
-      c.models[p] = $("#m_" + p).value.trim();
-      const k = $("#k_" + p).value.trim();
+      if ($("#m_" + p)) c.models[p] = $("#m_" + p).value.trim();
+      const k = $("#k_" + p) ? $("#k_" + p).value.trim() : "";
       if (k) { await AI.setKey(p, k); $("#k_" + p).value = ""; toast(CLOUD[p].short + ": " + t("keySaved"), "ok"); await audit("ai_key_set", p + (AI.user ? " (" + AI.user + ")" : "")); }
     }
     await AI.save(); await audit("ai_config", c.mode + " / " + c.cloud + " / " + c.ollamaModel);
@@ -1370,8 +1462,8 @@ async function setAI(b) {
   });
   $$("[data-list]", b).forEach(x => x.onclick = async () => {
     const p = x.dataset.list;
-    const k = $("#k_" + p).value.trim(); if (k) await collect();
-    if (!AI.keys[p] && p !== "openrouter") return res(p, false, vi ? "Nhập khóa trước." : "Enter a key first.");
+    const k = $("#k_" + p) ? $("#k_" + p).value.trim() : ""; if (k) await collect();
+    if (!AI.keys[p] && p !== "openrouter" && p !== "puter") return res(p, false, vi ? "Nhập khóa trước." : "Enter a key first.");
     $("#r_" + p).textContent = "…";
     try {
       const ms = await AI.listModels(p);
@@ -1384,6 +1476,25 @@ async function setAI(b) {
     const p = x.dataset.del;
     if (!(await confirmDlg((vi ? "Xóa khóa " : "Remove key ") + CLOUD[p].short + "?"))) return;
     await AI.setKey(p, ""); await audit("ai_key_del", p); updateStatus(); setAI(b);
+  });
+  $$("[data-first]", b).forEach(x => x.onclick = async () => { c.cloud = x.dataset.first; await AI.save(); await audit("ai_first", c.cloud); updateStatus(); setAI(b); });
+  $$("[data-web]", b).forEach(x => x.onclick = async () => {
+    const on = x.dataset.web === "on";
+    await AI.setKey("web", on ? "on" : "");
+    if (on) c.cloud = "web"; else if (c.cloud === "web") c.cloud = "puter";
+    await AI.save(); await audit("ai_web", on ? "on" : "off"); updateStatus(); setAI(b);
+    if (on) toast(vi ? "Đã bật. Khi chạy nhiệm vụ, ứng dụng sẽ hiện câu lệnh để bạn dán vào ChatGPT / Claude / Gemini." : "On.", "ok", 7000);
+  });
+  $$("[data-puter]", b).forEach(x => x.onclick = async () => {
+    const p = "puter";
+    if (x.dataset.puter === "out") { await AI.logoutPuter(); updateStatus(); return setAI(b); }
+    $("#r_" + p).textContent = vi ? "Đang mở cửa sổ đăng nhập…" : "Opening sign-in…";
+    try {
+      const u = await AI.loginPuter();
+      if (c.cloud === "web" || !AI.keys[c.cloud]) c.cloud = p;
+      await AI.save(); await audit("ai_login", "puter " + ((u && u.username) || ""));
+      toast(vi ? "Đã đăng nhập tài khoản AI." : "Signed in.", "ok"); updateStatus(); setAI(b);
+    } catch (e) { res(p, false, (e && e.message) || (vi ? "Chưa đăng nhập (cửa sổ bị đóng hoặc bị chặn — hãy cho phép cửa sổ bật lên)." : "Sign-in cancelled or popup blocked.")); }
   });
   $$("[data-oauth]", b).forEach(x => x.onclick = async () => {
     const p = x.dataset.oauth; $("#r_" + p).textContent = vi ? "Đang chờ đăng nhập trong cửa sổ mới…" : "Waiting for sign-in…";
@@ -1504,6 +1615,7 @@ function setUI(b) {
     <label class="row mt"><input type="checkbox" id="ui_eco" ${u.eco ? "checked" : ""}> ${t("ecoMode")}</label>
     <label class="row mt"><input type="checkbox" id="ui_snd" ${u.sound ? "checked" : ""}> ${t("sound")}</label>
     <label class="row mt"><input type="checkbox" id="ui_intro" ${u.introEvery ? "checked" : ""}> ${t("introEvery")}</label>
+    <label class="row mt"><input type="checkbox" id="ui_req" ${u.requireLogin ? "checked" : ""}> 🔐 ${LANG === "vi" ? "Bắt buộc đăng nhập tài khoản để sử dụng (dùng tài khoản + Key do Quản trị cấp). Tắt = ai cũng dùng được ngay, chỉ Quản trị đăng nhập để đổi cài đặt." : "Require user sign-in (accounts + keys). Off = anyone can use the app; only the admin signs in for settings."}</label>
     <label class="f">${t("idleMin")}</label><input class="inp" type="number" min="5" max="480" id="ui_idle" value="${u.idleMin}" style="max-width:140px">
     <label class="f">Ngôn ngữ / Language</label>${langSwitch().replace(/lang-sw/, "lang-sw auth-lang-inline")}
     <div class="row mt"><button class="btn" onclick="sessionStorage.removeItem('introSeen');showIntro()">▶ Video intro</button></div></div>`;
@@ -1513,6 +1625,7 @@ function setUI(b) {
   $("#ui_eco", b).onchange = e => { u.eco = e.target.checked; Office.setEco(u.eco); save(); };
   $("#ui_snd", b).onchange = e => { u.sound = e.target.checked; Office.setSound(u.sound); save(); };
   $("#ui_intro", b).onchange = e => { u.introEvery = e.target.checked; save(); };
+  $("#ui_req", b).onchange = async e => { u.requireLogin = e.target.checked; save(); await audit("require_login", String(u.requireLogin)); toast(LANG === "vi" ? (u.requireLogin ? "Đã bật bắt buộc đăng nhập." : "Đã tắt: người dùng dùng ngay không cần đăng nhập.") : "Saved.", "ok"); };
   $("#ui_idle", b).onchange = e => { u.idleMin = Math.max(5, +e.target.value || 30); save(); };
   $$(".lang-sw button", b).forEach(x => x.style.color = "var(--text)");
 }

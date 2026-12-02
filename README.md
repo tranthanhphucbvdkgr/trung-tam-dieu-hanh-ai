@@ -8,17 +8,18 @@ Văn phòng AI Agent dạng isometric với nhân vật Chibi. Giám đốc AI t
 ## Dùng trên web
 **https://tranthanhphucbvdkgr.github.io/trung-tam-dieu-hanh-ai/**
 
-Cần có **Key sử dụng do tác giả phê duyệt** (có thời hạn). Mở trang, tạo mã yêu cầu, gửi cho tác giả, rồi nhập Key được cấp. Xem mục *1b* trong [HUONG DAN SU DUNG.md](HUONG%20DAN%20SU%20DUNG.md).
+Mở trang là dùng được ngay, **không cần đăng nhập**. Chỉ Quản trị đăng nhập (trong Cài đặt) để thay đổi cài đặt. Quản trị có thể bật lại chế độ bắt buộc tài khoản + Key. Xem mục *1b* trong [HUONG DAN SU DUNG.md](HUONG%20DAN%20SU%20DUNG.md).
 
 ## Chạy ứng dụng (không cần cài đặt)
 1. Tải mã về: nút **Code → Download ZIP**, rồi giải nén.
 2. Bấm đúp **`MO UNG DUNG.bat`**.
-3. Lần đầu: tạo tài khoản Quản trị và lưu lại mã khôi phục.
+3. Dùng ngay; Quản trị đăng nhập trong Cài đặt khi cần đổi cài đặt.
 
 Yêu cầu: Windows 10/11 có Microsoft Edge (có sẵn). Dữ liệu lưu trong thư mục `data/` cạnh ứng dụng; thư mục này không có trong kho mã.
 
 ## AI
-- **Trực tuyến:** Gemini, Groq, OpenRouter (có model miễn phí trong hạn mức), ChatGPT (OpenAI) hoặc Claude. Đăng nhập tài khoản trên trang của hãng để tạo khóa API; OpenRouter đăng nhập trực tiếp. Hết lượt miễn phí thì tự chuyển nhà cung cấp khác (Cài đặt → AI).
+- **Chỉ cần đăng nhập tài khoản:** 🔓 đăng nhập tài khoản Puter để dùng model ChatGPT, Claude, Gemini không cần khóa API; hoặc 🌐 dùng chính trang ChatGPT / Claude / Gemini đang đăng nhập (sao chép – dán một lần).
+- **Khóa API:** Gemini, Groq, OpenRouter (có model miễn phí trong hạn mức), ChatGPT (OpenAI) hoặc Claude. Đăng nhập tài khoản trên trang của hãng để tạo khóa API; OpenRouter đăng nhập trực tiếp. Hết lượt miễn phí thì tự chuyển nhà cung cấp khác (Cài đặt → AI).
 - **Ngoại tuyến:** [Ollama](https://ollama.com) với mô hình `qwen2.5:3b` (máy 8 GB RAM) hoặc `qwen2.5:7b` (máy từ 16 GB RAM).
 - **Tự động:** có mạng và nội dung không nhạy cảm thì dùng AI trực tuyến; mất mạng hoặc có thông tin định danh người bệnh thì dùng AI cục bộ.
 - **Mô phỏng:** chạy thử quy trình khi chưa kết nối AI.

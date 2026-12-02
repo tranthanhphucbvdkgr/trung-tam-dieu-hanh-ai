@@ -44,6 +44,8 @@ Bạn là ${a.name}, ${a.title} của ${a.dept} thuộc Trung tâm Điều hành
 5. Không tự phát hành, gửi hoặc xuất bản văn bản khi chưa có người phê duyệt.
 6. Nội dung chuyên môn y tế chỉ mang tính hỗ trợ, không thay thế quyết định của người có chuyên môn; ghi khuyến cáo này ở kết quả liên quan đến chẩn đoán hoặc điều trị.
 7. ${lang === "en" ? "The interface is in ENGLISH: write your answer in English (keep the bracket labels)." : "Viết tiếng Việt chuẩn, rõ ràng, đúng thuật ngữ ngành y."}
+8. THỰC HIỆN TRỰC TIẾP YÊU CẦU: viết ra chính sản phẩm người dùng cần nhận (bài viết, văn bản, câu trả lời, bảng tính, giáo án, câu hỏi, nội dung slide…) với nội dung đầy đủ, cụ thể, dùng được ngay. KHÔNG thay sản phẩm bằng kế hoạch thực hiện, dàn ý, đề cương, hướng dẫn cách làm hay lời mô tả "sẽ làm gì" — trừ khi người dùng yêu cầu đúng loại đó.
+9. BÁM SÁT YÊU CẦU: đáp ứng từng ý trong câu lệnh của người dùng; giữ đúng loại văn bản, chủ đề, đối tượng, độ dài, giọng văn, định dạng được nêu. Không tự đổi sang loại sản phẩm khác, không thêm phần người dùng không hỏi.
 
 ## PHẦN RIÊNG CỦA ${a.dept.toUpperCase()}
 ${a.prompt}`;
@@ -53,6 +55,11 @@ ${a.prompt}`;
    Ứng dụng dùng KHÓA API của chính tài khoản người dùng (đăng nhập trang của hãng để tạo khóa),
    hoặc đăng nhập trực tiếp bằng tài khoản OpenRouter (OAuth PKCE). Gemini, Groq, OpenRouter (model ":free") có hạn mức miễn phí. */
 const CLOUD = {
+  puter: { name: "Đăng nhập tài khoản – ChatGPT · Claude · Gemini (qua Puter)", short: "Puter", icon: "🔓", free: true, login: true, keyUrl: "https://puter.com", def: "gpt-4o-mini",
+    models: ["gpt-4o-mini", "gpt-4o", "gpt-4.1", "gpt-5-mini", "claude-sonnet-4", "claude-3-5-sonnet", "gemini-2.5-flash", "gemini-2.0-flash", "deepseek-chat"],
+    note: { vi: "Không cần khóa API: bấm Đăng nhập, tạo/đăng nhập tài khoản Puter miễn phí là dùng được các model ChatGPT, Claude, Gemini. Mỗi tài khoản có hạn mức dùng miễn phí do Puter cấp.", en: "No API key: sign in with a free Puter account to use ChatGPT, Claude and Gemini models within Puter's free allowance." } },
+  web: { name: "Dùng trang ChatGPT / Claude / Gemini đang đăng nhập (sao chép – dán)", short: "Web", icon: "🌐", free: true, manual: true, keyUrl: "https://chatgpt.com", def: "", models: [],
+    note: { vi: "Dùng chính tài khoản ChatGPT, Claude, Gemini (kể cả gói Plus/Pro) trên trang của hãng: ứng dụng soạn sẵn MỘT câu lệnh đầy đủ, bạn bấm mở trang AI, dán câu lệnh, rồi chép câu trả lời dán lại vào ứng dụng.", en: "Use your own ChatGPT/Claude/Gemini web account: the app prepares one full prompt, you paste it on the AI site and paste the answer back." } },
   gemini: { name: "Google Gemini", short: "Gemini", icon: "✨", free: true, keyUrl: "https://aistudio.google.com/apikey", ph: "AIza…", def: "gemini-2.5-flash", models: ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"],
     note: { vi: "Miễn phí trong hạn mức của Google AI Studio (giới hạn số lượt/phút và /ngày theo từng model). Đăng nhập tài khoản Google → Create API key.", en: "Free within Google AI Studio limits. Sign in with Google → Create API key." } },
   groq: { name: "Groq (Llama, Qwen…)", short: "Groq", icon: "⚡", free: true, keyUrl: "https://console.groq.com/keys", ph: "gsk_…", def: "llama-3.3-70b-versatile", base: "https://api.groq.com/openai/v1", models: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"],
@@ -67,7 +74,7 @@ const CLOUD = {
 const CLOUD_IDS = Object.keys(CLOUD);
 
 const AI = {
-  cfg: { mode: "auto", cloud: "gemini", fallback: true, models: Object.fromEntries(CLOUD_IDS.map(p => [p, CLOUD[p].def])), ollamaUrl: "http://localhost:11434", ollamaModel: "qwen2.5:3b", tokenLimit: 2000000 },
+  cfg: { mode: "auto", cloud: "puter", fallback: true, models: Object.fromEntries(CLOUD_IDS.map(p => [p, CLOUD[p].def])), ollamaUrl: "http://localhost:11434", ollamaModel: "qwen2.5:3b", tokenLimit: 2000000 },
   keys: {}, keyScope: {}, user: "",
   ollamaOk: null,
   get key() { return this.keys.claude || ""; },
@@ -93,8 +100,46 @@ const AI = {
   },
   hasCloud() { return CLOUD_IDS.some(p => this.keys[p]); },
   cloudOrder(pref) {
-    const o = [...new Set([pref, this.cfg.cloud, ...CLOUD_IDS])].filter(p => p && CLOUD[p] && this.keys[p]);
+    // chế độ sao chép – dán chỉ dùng khi được chọn làm nơi ưu tiên, không dùng làm dự phòng
+    const o = [...new Set([pref, this.cfg.cloud, ...CLOUD_IDS])].filter(p => p && CLOUD[p] && this.keys[p]).filter((p, i) => p !== "web" || i === 0);
     return this.cfg.fallback === false ? o.slice(0, 1) : o;
+  },
+  isManual() { return this.cloudOrder()[0] === "web"; },
+  // ---- Puter.js: đăng nhập tài khoản, không cần khóa API ----
+  loadPuter() {
+    if (window.puter) return Promise.resolve();
+    return this._pl || (this._pl = new Promise((res, rej) => {
+      const s = document.createElement("script"); s.src = "https://js.puter.com/v2/";
+      s.onload = () => res(); s.onerror = () => { this._pl = null; rej(new Error(LANG === "vi" ? "Không tải được Puter (kiểm tra mạng)." : "Could not load Puter.")); };
+      document.head.appendChild(s);
+    }));
+  },
+  async loginPuter() {
+    await this.loadPuter();
+    if (!puter.auth.isSignedIn()) await puter.auth.signIn();
+    let u = null; try { u = await puter.auth.getUser(); } catch { }
+    await this.setKey("puter", "session:" + ((u && u.username) || "puter"));
+    return u;
+  },
+  async logoutPuter() { try { if (window.puter) puter.auth.signOut(); } catch { } await this.setKey("puter", ""); },
+  // ---- Sao chép – dán qua trang web AI ----
+  manualAsk(system, user) {
+    const vi = LANG === "vi";
+    const prompt = `${system}\n\n=====\n\n${user}`;
+    return new Promise((res, rej) => {
+      const sites = [["ChatGPT", "https://chatgpt.com/"], ["Claude", "https://claude.ai/new"], ["Gemini", "https://gemini.google.com/app"]];
+      const m = modal(`<h3>🌐 ${vi ? "Gửi câu lệnh cho AI trên trang web" : "Send the prompt to a web AI"}</h3>
+        <p class="small">${vi ? "<b>Bước 1:</b> bấm một nút dưới đây — câu lệnh được tự sao chép và trang AI mở ra (đăng nhập tài khoản của bạn nếu cần). <b>Bước 2:</b> dán (Ctrl+V) vào ô chat và gửi. <b>Bước 3:</b> chép toàn bộ câu trả lời, dán vào ô bên dưới rồi bấm Xong." : "Click a button (prompt is copied), paste it in the chat, then paste the answer below."}</p>
+        <div class="row">${sites.map(([n, u]) => `<button class="btn gold" data-site="${u}">📋 ${vi ? "Chép & mở" : "Copy & open"} ${n} ↗</button>`).join("")}<button class="btn" id="mn_copy">📋 ${vi ? "Chỉ sao chép" : "Copy only"}</button></div>
+        <details class="mt"><summary class="small muted">${vi ? "Xem câu lệnh" : "Show prompt"} (${prompt.length.toLocaleString()} ${vi ? "ký tự" : "chars"})</summary><textarea class="inp" rows="6" readonly style="font-size:.8em">${esc(prompt)}</textarea></details>
+        <label class="f">${vi ? "Dán câu trả lời của AI vào đây" : "Paste the AI's answer here"}</label><textarea class="inp" id="mn_ans" rows="10"></textarea>
+        <div class="actions"><button class="btn" id="mn_cancel">${t("cancel")}</button><button class="btn primary" id="mn_ok">✔ ${vi ? "Xong" : "Done"}</button></div>`, { wide: true });
+      const copy = () => navigator.clipboard.writeText(prompt).then(() => toast(vi ? "Đã sao chép câu lệnh — dán vào ô chat của AI." : "Prompt copied.", "ok")).catch(() => { });
+      $$("[data-site]", m.el).forEach(b => b.onclick = () => { copy(); window.open(b.dataset.site, "_blank", "noopener"); });
+      $("#mn_copy", m.el).onclick = copy;
+      $("#mn_cancel", m.el).onclick = () => { m.close(); const e = new Error(vi ? "Đã hủy bước sao chép – dán." : "Cancelled."); e.cancel = true; rej(e); };
+      $("#mn_ok", m.el).onclick = () => { const a = $("#mn_ans", m.el).value.trim(); if (!a) return toast(vi ? "Chưa dán câu trả lời." : "No answer pasted.", "warn"); m.close(); res(a); };
+    });
   },
   online: () => navigator.onLine,
 
@@ -119,7 +164,7 @@ const AI = {
         await this.addUsage(r.tin, r.tout);
         return r;
       } catch (e) {
-        if (e.name === "AbortError") throw e;
+        if (e.name === "AbortError" || e.cancel) throw e;
         last = e;
         if (i < order.length - 1 && typeof toast === "function") toast(`${e.message.slice(0, 160)} → ${vi ? "chuyển sang" : "switching to"} ${CLOUD[order[i + 1]].short}`, "warn", 7000);
       }
@@ -138,7 +183,7 @@ const AI = {
   async callP(p, system, user, maxTokens = 4096, signal) {
     try { return await this.callP0(p, system, user, maxTokens, signal); }
     catch (e) {
-      if (e.name === "AbortError" || e.status !== undefined) throw e;
+      if (e.name === "AbortError" || e.cancel || e.status !== undefined) throw e;
       // lỗi mạng / CORS: trình duyệt không cho đọc phản hồi
       throw this.apiErr(p, 0, LANG === "vi" ? "không kết nối được (mất mạng, khóa sai, hoặc nhà cung cấp chặn truy cập trực tiếp từ trình duyệt" + (p === "openai" ? " — có thể dùng model GPT qua OpenRouter" : "") + ")" : "connection failed (offline, invalid key, or browser access blocked)");
     }
@@ -146,6 +191,22 @@ const AI = {
   async callP0(p, system, user, maxTokens = 4096, signal) {
     const key = this.keys[p];
     let model = this.model(p);
+    if (p === "web") {
+      const text = await this.manualAsk(system, user);
+      return { text, model: "Web AI (sao chép – dán)", tin: 0, tout: 0 };
+    }
+    if (p === "puter") {
+      await this.loadPuter();
+      if (!puter.auth.isSignedIn()) throw this.apiErr(p, 401, LANG === "vi" ? "chưa đăng nhập tài khoản" : "not signed in");
+      let resp;
+      try { resp = await puter.ai.chat([{ role: "system", content: system }, { role: "user", content: user }], { model, max_tokens: maxTokens }); }
+      catch (e) { const er = e && (e.error || e); throw this.apiErr(p, /fund|quota|limit|credit/i.test(JSON.stringify(er)) ? 429 : 500, (er && (er.message || er.code)) || String(e)); }
+      let text = resp && resp.message ? resp.message.content : resp;
+      if (Array.isArray(text)) text = text.map(x => x.text || "").join("");
+      text = String(text || "");
+      if (!text) throw this.apiErr(p, 200, "empty");
+      return { text, model: "Puter · " + model, tin: resp?.usage?.input_tokens || resp?.usage?.prompt_tokens || 0, tout: resp?.usage?.output_tokens || resp?.usage?.completion_tokens || 0 };
+    }
     if (p === "openrouter" && !model) { model = (await this.listModels("openrouter"))[0] || "openrouter/auto"; this.cfg.models.openrouter = model; await this.save(); }
     if (p === "claude") {
       const r = await fetch("https://api.anthropic.com/v1/messages", {
@@ -185,6 +246,12 @@ const AI = {
   // Danh sách model của tài khoản (OpenRouter: chỉ model miễn phí)
   async listModels(p) {
     const key = this.keys[p];
+    if (p === "web") return [];
+    if (p === "puter") {
+      await this.loadPuter();
+      try { const l = await puter.ai.listModels(); const ids = (l || []).map(m => typeof m === "string" ? m : m.id).filter(Boolean); if (ids.length) return ids; } catch { }
+      return CLOUD.puter.models;
+    }
     if (p === "gemini") {
       const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", { headers: { "x-goog-api-key": key } });
       const j = await r.json(); if (!r.ok) throw this.apiErr(p, r.status, j.error && j.error.message);
@@ -306,7 +373,7 @@ const SIM = {
     if (/dieu duong|y te|nhiem khuan|phac do|quy trinh|benh|cham soc|thuoc|ksnk/.test(r)) d.push("medical");
     if (/tap huan|dao tao|giao an|bai giang|cau hoi|kiem tra kien thuc/.test(r)) d.push("training");
     if (/kinh phi|du tru|so lieu|thong ke|bang|excel|ngan sach|chi phi/.test(r)) d.push("analyst");
-    if (/slide|truyen thong|bai dang|poster|trinh chieu|powerpoint|facebook/.test(r)) d.push("media");
+    if (/slide|truyen thong|bai dang|poster|trinh chieu|powerpoint|facebook|bthob|loi chuc|cau chuyen|kich ban|slogan|khau hieu/.test(r)) d.push("media");
     if (!d.length) d.push("admin");
     return [...new Set(d)];
   },
@@ -330,6 +397,10 @@ const SIM = {
       analyst: `## BẢNG DỰ TRÙ KINH PHÍ\n| STT | Nội dung chi | Đơn vị | Số lượng | Đơn giá | Thành tiền |\n|---|---|---|---|---|---|\n| 1 | Thù lao giảng viên | buổi | 3 | 0 | 0 |\n| 2 | Tài liệu học viên | bộ | 0 | 0 | 0 |\n| 3 | Nước uống | người | 0 | 0 | 0 |\n\n[CHƯA ĐỦ DỮ LIỆU: số học viên, định mức chi theo quy chế chi tiêu nội bộ]`,
       media: `## Giới thiệu chương trình\n- ${title}\n- Đơn vị tổ chức: [CHƯA ĐỦ DỮ LIỆU]\n\n## Mục tiêu\n- Nâng cao nhận thức và kỹ năng\n- Chuẩn hóa thực hành\n\n## Nội dung chính\n- Quy định hiện hành\n- Thực hành kỹ năng\n- Lượng giá\n\n## Tổ chức thực hiện\n- Thời gian: [CHƯA ĐỦ DỮ LIỆU]\n- Địa điểm: [CHƯA ĐỦ DỮ LIỆU]`,
     };
+    // Mô phỏng chỉ có khung mẫu cho kế hoạch tập huấn; yêu cầu khác thì nói rõ là chưa có AI để làm thật
+    const isPlan = /ke hoach|tap huan|dao tao/.test(fold(req));
+    if (!isPlan) return (vi ? `> [CHẾ ĐỘ MÔ PHỎNG — chưa kết nối AI nên chưa thể thực hiện thật yêu cầu: “${req}”]\n\n# ${title}\n\n[CHƯA ĐỦ DỮ LIỆU: cần kết nối AI để viết nội dung. Vào Cài đặt → AI, bấm “Đăng nhập” (tài khoản Puter / ChatGPT / Claude / Gemini) rồi chạy lại nhiệm vụ.]`
+      : `> [SIMULATION MODE — no AI connected]\n\n# ${title}\n\n[Connect an AI account in Settings → AI and run again.]`) + `\n\n### GHI CHÚ CHO GIÁM ĐỐC\n- ${vi ? "Chưa có AI." : "No AI."}`;
     const body = T[dept] || `## ${agentShort(dept)}\n- ${req}\n- [CHƯA ĐỦ DỮ LIỆU]`;
     return (vi ? "> [CHẾ ĐỘ MÔ PHỎNG — chưa kết nối AI. Nội dung là khung mẫu để chạy thử.]\n\n" : "> [SIMULATION MODE — no AI connected. Template content for demo.]\n\n") + body + `\n\n### GHI CHÚ CHO GIÁM ĐỐC\n- ${vi ? "Đã hoàn thành phần việc; cần bổ sung số liệu thực tế." : "Done; actual data needed."}`;
   },
