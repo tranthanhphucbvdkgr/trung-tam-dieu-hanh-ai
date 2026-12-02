@@ -24,9 +24,10 @@ const Office = (() => {
     Z("media", "Phòng Truyền thông", "Communications", 20, 19, 8, 7, "open", "#f3dfe6"),
     Z("lounge", "Góc Karaoke – Giải trí", "Karaoke lounge", 30, 19, 10, 11, "open", "#e9e1f0"),
     Z("entrance", "Lối vào – Bảo vệ", "Entrance – Security", 10, 27, 12, 3, "open", "#e1e1e1"),
+    Z("wc", "Nhà vệ sinh", "Restroom", 23, 27, 7, 3, "glass", "#dcecf3", { door: ["n", 26, 28], glow: "#9fe3ff" }),
   ];
   const zoneById = Object.fromEntries(zones.map(z => [z.id, z]));
-  const ZICON = { meeting: "🤝", director: "👑", supervisor: "📋", qa: "🔍", archive: "🗄️", pantry: "☕", admin: "📝", medical: "🩺", analyst: "📊", training: "🎓", media: "📣", lounge: "🎤", entrance: "🛡️" };
+  const ZICON = { wc: "🚽", meeting: "🤝", director: "👑", supervisor: "📋", qa: "🔍", archive: "🗄️", pantry: "☕", admin: "📝", medical: "🩺", analyst: "📊", training: "🎓", media: "📣", lounge: "🎤", entrance: "🛡️" };
   // tông pastel tươi vui cho sàn từng phòng
   Object.assign(zoneById.admin, { rug: "#d3e5fb" }); Object.assign(zoneById.medical, { rug: "#c9eee0" }); Object.assign(zoneById.analyst, { rug: "#dfd8f8" });
   Object.assign(zoneById.training, { rug: "#fde0c8" }); Object.assign(zoneById.media, { rug: "#fdd5e4" }); Object.assign(zoneById.lounge, { rug: "#e8d8fa" }); Object.assign(zoneById.pantry, { rug: "#f6e6cc" });
@@ -94,6 +95,10 @@ const Office = (() => {
   F("desk", 12, 28, 2, 1, { screen: 0 }); desks.security = furn[furn.length - 1]; F("chair", 12.5, 27.2, 0.7, 0.7);
   F("plant", 10.3, 28.8, 0.8, 0.8); F("plant", 21, 28.8, 0.8, 0.8);
   F("plant", 9.1, 8.6, 0.7, 0.7); F("plant", 29.1, 8.6, 0.7, 0.7);
+  // Nhà vệ sinh: 2 buồng, bồn rửa tay
+  F("toilet", 23.45, 28.9, 0.7, 0.9); F("stall", 24.55, 27.7, 0.08, 2.25); F("toilet", 24.95, 28.9, 0.7, 0.9); F("stall", 26.05, 27.7, 0.08, 2.25);
+  F("sink", 28.4, 28.9, 1.4, 0.75); F("plant", 29.2, 27.2, 0.6, 0.6);
+  const WC_SEATS = [[23.8, 29.0], [25.3, 29.0]], WC_WAIT = [27.2, 28.2];
 
   // ---------------- LƯỚI ĐI LẠI (A*) ----------------
   const blocked = new Uint8Array(W * H);
@@ -101,7 +106,7 @@ const Office = (() => {
   const ek = (a, b) => (a < b ? a + "|" + b : b + "|" + a);
   const idx = (x, y) => y * W + x;
   for (const f of furn) {
-    if (["chair", "rug", "board", "tv", "speaker"].includes(f.kind)) continue;
+    if (["chair", "rug", "board", "tv", "speaker", "toilet", "stall"].includes(f.kind)) continue;
     for (let x = Math.floor(f.x); x < Math.ceil(f.x + f.w); x++) for (let y = Math.floor(f.y); y < Math.ceil(f.y + f.d); y++) if (x >= 0 && y >= 0 && x < W && y < H) blocked[idx(x, y)] = 1;
   }
   const glassPanels = [];
@@ -283,6 +288,13 @@ const Office = (() => {
     else if (k === "counter") { wbox(f, 0, 0.9, "#7a5235", { top: "#e8e4dc" }); }
     else if (k === "water") { wbox(f, 0, 1.0, "#e8eaee"); const [x, y, w, d] = rRect(f.x, f.y, f.w, f.d); const c = P(x + w / 2, y + d / 2, 1.3); ctx.fillStyle = "rgba(90,170,255,.75)"; ctx.beginPath(); ctx.ellipse(c[0], c[1], 9, 13, 0, 0, 7); ctx.fill(); }
     else if (k === "bin") { wbox(f, 0, 0.35, "#3b3e45"); }
+    else if (k === "toilet") { // bồn cầu trắng + két nước
+      wbox(f, 0, 0.42, "#f7f9fb", null, 0.12, 0.05, f.w - 0.24, f.d - 0.15);
+      wbox(f, 0.42, 0.05, "#e3e8ee", null, 0.1, 0.05, f.w - 0.2, f.d - 0.15);
+      wbox(f, 0, 0.95, "#eef2f6", null, 0.08, f.d - 0.22, f.w - 0.16, 0.2);
+    }
+    else if (k === "stall") { wbox(f, 0, 1.6, "#7fb7cf"); }
+    else if (k === "sink") { wbox(f, 0, 0.85, "#8a6a4c", { top: "#f2f4f6" }); wbox(f, 0.85, 0.12, "#ffffff", null, 0.35, 0.15, 0.7, 0.45); wbox(f, 1.0, 0.9, "#cfe9f5", null, 0.2, f.d - 0.08, f.w - 0.4, 0.05); }
     else if (k === "stage") { wbox(f, 0, 0.18, "#3b2f57", { top: "#4b3b70" }); }
     else if (k === "speaker") { wbox(f, 0, 1.1, "#1c1c22"); }
     else if (k === "tv" || k === "board") {
@@ -335,6 +347,8 @@ const Office = (() => {
     if (a === "think") lean = Math.sin(t * 2) * 0.08;
     if (a === "stand" || a === "sit") lean = Math.sin(t * 1.3) * 0.04;
     if (mood === "star") bob += Math.abs(Math.sin(t * 9)) * 5;
+    if (mood === "panic") { lean += Math.sin(t * 26) * 0.12; bob += Math.abs(Math.sin(t * 20)) * 2; }
+    if (mood === "strain") squash = Math.sin(t * 12) * 0.05;
     const sit = st.sit;
     g.save();
     g.translate(sx, sy);
@@ -378,6 +392,7 @@ const Office = (() => {
     else if (a === "sweep" || a === "water") { arm(-9, armY, -0.5); arm(9, armY, -0.6); g.strokeStyle = a === "sweep" ? "#8a6a3a" : "#3a9fd8"; g.lineWidth = a === "sweep" ? 2 : 4; g.beginPath(); g.moveTo(12, armY + 7); g.lineTo(19 + Math.sin(t * 6) * 3, 14); g.stroke(); if (a === "water") { g.fillStyle = "#6cc7ff"; for (let i = 0; i < 3; i++) { g.beginPath(); g.arc(20 + i * 2, 16 + ((t * 30 + i * 5) % 10), 1.2, 0, 7); g.fill(); } } }
     else if (a === "scratch") { arm(-9, armY, 0.2); arm(8, armY, 2.9 + Math.sin(t * 14) * 0.3, 12); }
     else if (a === "carry") { arm(-9, armY, -0.8); arm(9, armY, 0.8); rrect(-7, by + 4, 14, 10, 1.5, "#f6f1df"); g.fillStyle = "#e0b040"; g.fillRect(-7, by + 4, 14, 2.5); }
+    else if (a === "clutch" || mood === "panic") { const sh = Math.sin(t * 30) * 0.12; arm(-9, armY, -1.25 + sh, 8); arm(9, armY, 1.25 - sh, 8); g.fillStyle = "rgba(255,120,120,.35)"; g.beginPath(); g.ellipse(0, by + 10, 6, 3, 0, 0, 7); g.fill(); }
     else if (a === "talk") { arm(-9, armY, 0.3 + Math.sin(t * 5) * 0.4); arm(9, armY, -0.3); }
     else { const s = walking ? Math.sin(t * spd) * 0.6 : 0; arm(-9, armY, 0.2 + s); arm(9, armY, -0.2 - s); }
 
@@ -421,6 +436,7 @@ const Office = (() => {
         for (const s of [-1, 1]) {
           const x = s * ex - 0.5;
           if (m === "happy") { g.beginPath(); g.arc(x, ey + 1.5, 2.6, Math.PI * 1.15, Math.PI * 1.85); g.stroke(); }
+          else if (m === "panic") { g.beginPath(); g.moveTo(x - 2.4 * s, ey - 2.2); g.lineTo(x + 2.2 * s, ey); g.lineTo(x - 2.4 * s, ey + 2.2); g.stroke(); } // mắt >_<
           else if (m === "sleep") { g.beginPath(); g.arc(x, ey - 0.5, 2.4, Math.PI * 0.15, Math.PI * 0.85); g.stroke(); }
           else if (m === "dizzy") { g.beginPath(); for (let k = 0; k < 14; k++) { const an = k * 0.9 + t * 8 * s, r = k * 0.22; g.lineTo(x + Math.cos(an) * r, ey + Math.sin(an) * r); } g.stroke(); }
           else if (m === "star") { g.fillStyle = "#ffcf1f"; g.strokeStyle = "#c99700"; g.lineWidth = 0.6; g.beginPath(); for (let k = 0; k < 10; k++) { const r = k % 2 ? 1.6 : 3.8, an = -Math.PI / 2 + k * Math.PI / 5; g.lineTo(x + Math.cos(an) * r, ey + Math.sin(an) * r); } g.closePath(); g.fill(); g.stroke(); g.fillStyle = "#1c1c22"; g.strokeStyle = "#1c1c22"; g.lineWidth = 1.6; }
@@ -432,7 +448,7 @@ const Office = (() => {
           }
         }
       };
-      const em = (mood === "angry" || mood === "sweat" || mood === "sweat-lite") ? "normal" : mood;
+      const em = (mood === "angry" || mood === "sweat" || mood === "sweat-lite") ? "normal" : mood === "strain" ? "sleep" : mood === "relief" ? "happy" : mood;
       eyes(em === "normal" && (a === "dance" || a === "sing") ? "happy" : em);
       if (look.glasses) { g.strokeStyle = "#1c1c22"; g.lineWidth = 1.1; g.beginPath(); g.arc(-ex - 0.5, ey, 4, 0, 7); g.stroke(); g.beginPath(); g.arc(ex - 0.5, ey, 4, 0, 7); g.stroke(); g.beginPath(); g.moveTo(-1.5, ey); g.lineTo(0.5, ey); g.stroke(); }
       if (look.stern || mood === "angry") { g.strokeStyle = "#1c1c22"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(1.5, -3.5); g.lineTo(7, -2); g.moveTo(-2.5, -3.5); g.lineTo(-8, -2); g.stroke(); }
@@ -442,12 +458,16 @@ const Office = (() => {
       g.strokeStyle = "#7a2e22"; g.lineWidth = 1.2;
       if (a === "sing" || a === "talk") { g.fillStyle = "#8a2f2b"; g.beginPath(); g.ellipse(0, 7.5, 2.4, 1.6 + Math.abs(Math.sin(t * 9)) * 1.8, 0, 0, 7); g.fill(); g.fillStyle = "#ff8a8a"; g.beginPath(); g.ellipse(0, 8.6, 1.4, 0.8, 0, 0, 7); g.fill(); }
       else if (mood === "happy" || mood === "star" || a === "dance") { g.beginPath(); g.arc(-1.4, 6.5, 1.4, 0.1, Math.PI - 0.1); g.arc(1.4, 6.5, 1.4, 0.1, Math.PI - 0.1); g.stroke(); }
-      else if (mood === "dizzy") { g.beginPath(); for (let k = -3; k <= 3; k++) g.lineTo(k, 7.5 + (k % 2 ? 1 : -0.5)); g.stroke(); }
+      else if (mood === "dizzy" || mood === "panic" || mood === "strain") { g.beginPath(); for (let k = -3; k <= 3; k++) g.lineTo(k, 7.5 + (k % 2 ? 1 : -0.5)); g.stroke(); }
       else if (mood === "sleep") { g.beginPath(); g.ellipse(0, 7.5, 1.1, 1.4, 0, 0, 7); g.stroke(); }
       else if (mood === "angry" || look.stern) { g.beginPath(); g.arc(0, 9.5, 2.6, Math.PI * 1.2, Math.PI * 1.8); g.stroke(); }
       else { g.beginPath(); g.arc(0, 5.6, 2.4, 0.35, Math.PI - 0.35); g.stroke(); }
       // giọt mồ hôi khi bận / bị nhắc
-      if (mood === "sweat" || (mood === "sweat-lite" && Math.sin(t * 0.9) > 0.55)) {
+      if (mood === "panic" || mood === "strain") { // mặt tái xanh vì đau bụng
+        g.fillStyle = "rgba(90,170,120,.28)"; g.beginPath(); g.arc(0, -3, 11, Math.PI * 1.05, Math.PI * 1.95); g.fill();
+        g.strokeStyle = "rgba(60,120,90,.7)"; g.lineWidth = 0.9; for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(-5 + k * 4, -8); g.lineTo(-5 + k * 4, -4); g.stroke(); }
+      }
+      if (mood === "sweat" || mood === "panic" || mood === "strain" || (mood === "sweat-lite" && Math.sin(t * 0.9) > 0.55)) {
         const dy = (t * 6) % 6;
         g.fillStyle = "#7fd3ff"; g.beginPath(); g.moveTo(12, -6 + dy); g.quadraticCurveTo(15, -1 + dy, 12, 0 + dy); g.quadraticCurveTo(9, -1 + dy, 12, -6 + dy); g.fill();
       }
@@ -527,7 +547,26 @@ const Office = (() => {
     patrol: c => { const pts = [[9.5, 9.5], [29.5, 9.5], [29.5, 18.5], [19.5, 18.5], [19.5, 26.5], [9.5, 26.5], [12.9, 27.4]]; return [...pts.map(p => ({ walk: p })), { anim: "stand", dur: 8, act: LANG === "vi" ? "Đi tuần" : "Patrolling" }]; },
     sweep: c => { const pts = [[9.5, 18.5], [19.5, 17.5], [28.5, 18.5], [29.5, 9.5], [19, 9.2], [9.5, 9.5], [8.5, 19.5]]; return pts.flatMap(p => [{ walk: p }, { anim: "sweep", dur: 3, act: LANG === "vi" ? "Lau dọn" : "Cleaning" }]); },
   };
+  // ĐAU BỤNG: ôm bụng, chạy hoảng loạn vào nhà vệ sinh, xong thì nhẹ nhõm quay về
+  let wcUse = [null, null], stomachLast = -999;
+  function stomach(c, back) {
+    const T = (vi, en) => (LANG === "vi" ? vi : en);
+    stomachLast = time;
+    let i = wcUse.findIndex(x => !x || x === c.id || !(charById[x] && charById[x].cur && charById[x].cur.wc !== undefined));
+    const wait = i < 0; if (wait) i = (Math.random() * 2) | 0;
+    const lines = T("Đau bụng quá!|Ối giời ơi bụng ơi!|Cho qua! Cho qua!|Khẩn cấp! Khẩn cấp!", "My tummy!|Emergency!|Let me through!").split("|");
+    return [
+      { anim: "clutch", dur: 1.4, mood: "panic", say: "😖", sayDur: 2, act: lines[(Math.random() * lines.length) | 0] },
+      { walk: wait ? WC_WAIT : WC_SEATS[i], fast: true, mood: "panic", say: "💨", sayDur: 9, panic: true },
+      ...(wait ? [{ anim: "clutch", dur: 3 + Math.random() * 3, mood: "panic", say: "😣", sayDur: 6, act: T("Xếp hàng chờ… nín!", "Waiting… hold it!") }, { walk: WC_SEATS[i], fast: true, mood: "panic" }] : []),
+      { anim: "sit", sit: true, wc: i, dur: 6 + Math.random() * 6, mood: "strain", say: "💩", sayDur: 12, face: [0, -1], fn: () => { wcUse[i] = c.id; lightZone("wc", true); } },
+      { walk: [28.9, 28.2], fn: () => { wcUse[i] = null; if (!wcUse.some(Boolean)) lightZone("wc", false); } },
+      { anim: "stand", dur: 1.2, mood: "relief", say: "😌", sayDur: 2.5, act: T("Rửa tay… nhẹ cả người!", "Washing hands… relief!") },
+      ...back,
+    ];
+  }
   function idleChoice(c) {
+    if (!c.extra && !c.pet && Math.random() < 0.12 && time - stomachLast > 25) return stomach(c, [{ walk: c.seat }, { anim: "sit", sit: true, dur: 8, face: c.face }]);
     if (c.id === "cat") { const s = [[32.6, 26.2], [31.2, 23], [4.2, 22.2], [16, 6], [12.2, 6.2], [36, 25]][(Math.random() * 6) | 0]; return [{ walk: s }, { anim: "sleep", sit: true, dur: 15 + Math.random() * 30, act: LANG === "vi" ? "Ngủ trưa" : "Napping" }]; }
     if (c.id === "bot") { const pts = []; for (let i = 0; i < 4; i++) pts.push({ walk: [9 + Math.random() * 30, 9 + Math.random() * 18 | 0] }); return [...pts, { anim: "stand", dur: 3, act: LANG === "vi" ? "Hút bụi" : "Vacuuming" }]; }
     if (c.id === "dir") return Math.random() < 0.75 ? IDLE.sing(c) : IDLE.drink(c);
@@ -602,6 +641,19 @@ const Office = (() => {
         const th = deptHead(data.to);
         const tgt = th ? [th.seat[0] + 1, Math.min(H - 0.5, th.seat[1] + 1)] : [toZ.x + toZ.w / 2, toZ.y + toZ.d - 0.5];
         setPlan(from, [{ walk: tgt, carry: true, act: T("Chuyển hồ sơ sang ", "Handing over to ") + (agentsInfo[data.to]?.name || data.to) }, { anim: "talk", dur: 1.5, say: "📁" }, ...goSeat(from, "sit")]);
+        break;
+      }
+      case "meeting_all": { // TẤT CẢ nhân viên AI vào phòng họp trước khi bắt đầu làm việc
+        busy = true; lightZone("meeting", true); dir.bubble = null;
+        const seats = [[2.6, 2.4], [3.8, 2.4], [5, 2.4], [6.2, 2.4], [2.6, 5.6], [3.8, 5.6], [5, 5.6], [6.2, 5.6], [1.2, 3.4], [1.2, 4.6], [7.8, 3.4], [7.8, 4.6], [3.2, 6.6], [5.8, 6.6]];
+        const staff = chars.filter(c => !c.extra && c !== dir);
+        staff.forEach((c, i) => { const s = seats[i % seats.length]; setPlan(c, [{ walk: s, fast: true, act: T("Họp giao ban trước khi làm việc", "Kick-off meeting") }, { anim: i % 3 ? "sit" : "talk", sit: i < 8, dur: Infinity, face: [0, s[1] < 4 ? 1 : -1] }]); });
+        setPlan(dir, [{ walk: [4.5, 1.3], fast: true, act: T("Chủ trì họp giao ban", "Leading the kick-off meeting") }, { anim: "point", dur: 3, say: "📢", sayDur: 3, face: [0, 1] }, { anim: "talk", dur: Infinity, say: "💬", sayDur: 99, face: [0, 1] }]);
+        break;
+      }
+      case "meeting_end": {
+        for (const c of chars.filter(c => !c.extra && c !== dir)) setPlan(c, [{ anim: "stand", dur: 0.3 + Math.random() * 0.8, say: "👍", sayDur: 1.5 }, ...goSeat(c, "sit")]);
+        dir.bubble = null; setTimeout(() => lightZone("meeting", false), 3000);
         break;
       }
       case "meeting": {
@@ -697,6 +749,9 @@ const Office = (() => {
         c.idleNext = time + 20 + Math.random() * 40;
         setPlan(c, idleChoice(c));
       }
+      // đang làm việc cũng có thể bất chợt đau bụng (hiếm, mỗi lần một người)
+      if (busy && !c.extra && !c.pet && !c.boss && c.anim === "type" && !c.plan.length && !c.path.length && time - stomachLast > 70 && Math.random() < dt / 150) setPlan(c, stomach(c, goSeat(c, "type")));
+      if (c.cur && c.cur.panic && c.path.length && !eco && Math.random() < dt * 5) { const p = rv(c.x, c.y); parts.push({ kind: "note", p, t0: time, dur: 1.1, ch: "💨", dx: -c.dir * 16 }); }
       if (c.anim === "sing" && !eco && Math.random() < dt * 1.6) { const p = rv(c.x, c.y); parts.push({ kind: "note", p, t0: time, dur: 2.2, ch: Math.random() < 0.5 ? "♪" : "♫", dx: (Math.random() - 0.5) * 20 }); }
       if (c.anim === "sing" && soundOn && time > melNext) { beep(melody[melIdx++ % melody.length], 0.28); melNext = time + 0.34; }
     }
@@ -789,7 +844,7 @@ const Office = (() => {
         const sit = c.cur && c.cur.sit && !c.path.length;
         const an = c.path.length ? (c.cur && c.cur.carry ? "carry" : c.fast ? "walkfast" : "walk") : c.anim;
         const ic = c.bubble && c.bubble.icon;
-        c.mood = ic === "✅" ? "star" : ic === "⚠️" ? "dizzy" : (ic === "❌" && c.id === "qa") ? "angry" : ic === "❗" ? "sweat"
+        c.mood = c.cur && c.cur.mood ? c.cur.mood : ic === "✅" ? "star" : ic === "⚠️" ? "dizzy" : (ic === "❌" && c.id === "qa") ? "angry" : ic === "❗" ? "sweat"
           : ["dance", "sing", "talk", "drink", "water"].includes(an) ? "happy" : (sit && (an === "sit" || an === "sleep") && !busy) ? "sleep" : an === "type" ? "sweat-lite" : "normal";
         drawChibi(ctx, s[0], s[1], c.look, { anim: an, t: time + c.x, dir: c.dir, back: c.back && !sit, sit, mood: c.mood });
         c.sx = s[0]; c.sy = s[1];
@@ -949,5 +1004,6 @@ const Office = (() => {
     onPick(fn) { onPick = fn; },
     zones, chars, deptChars, zoneById,
     isBusy: () => busy,
+    tummy(id) { const c = charById[id]; if (c && !c.pet) setPlan(c, stomach(c, goSeat(c, busy ? "type" : "sit"))); }, // bấm vào nhân vật cũng có thể gọi
   };
 })();

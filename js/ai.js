@@ -91,6 +91,7 @@ const AI = {
       const glob = await Sec.decrypt(await DB.kget(this.keyName(p)));
       this.keys[p] = own || glob || ""; this.keyScope[p] = own ? "own" : glob ? "global" : "";
     }
+    await IMG.loadKey();
   },
   async save() { await DB.kset("aiCfg", this.cfg); },
   async setKey(p, k) {
@@ -405,6 +406,76 @@ const SIM = {
     return (vi ? "> [CHẾ ĐỘ MÔ PHỎNG — chưa kết nối AI. Nội dung là khung mẫu để chạy thử.]\n\n" : "> [SIMULATION MODE — no AI connected. Template content for demo.]\n\n") + body + `\n\n### GHI CHÚ CHO GIÁM ĐỐC\n- ${vi ? "Đã hoàn thành phần việc; cần bổ sung số liệu thực tế." : "Done; actual data needed."}`;
   },
 };
+// ================= TẠO HÌNH ẢNH =================
+// Thứ tự tự động: tài khoản Puter (đã đăng nhập) → Gemini (khóa API) → OpenAI (khóa API) → Pollinations (miễn phí, không cần tài khoản)
+const IMG = {
+  sources: {
+    puter: { vi: "🔓 Tài khoản AI (Puter)", en: "AI account (Puter)" },
+    gemini: { vi: "✨ Gemini (khóa API)", en: "Gemini (API key)" },
+    openai: { vi: "🟢 OpenAI (khóa API)", en: "OpenAI (API key)" },
+    free: { vi: "🌸 Pollinations (khóa miễn phí)", en: "Pollinations (free key)" },
+  },
+  polKey: "",
+  async loadKey() { this.polKey = (await Sec.decrypt(await DB.kget("aiKey_pollinations"))) || ""; },
+  async setPolKey(k) { k = (k || "").trim(); await DB.kset("aiKey_pollinations", k ? await Sec.encrypt(k) : null); this.polKey = k; },
+  available() { return Object.keys(this.sources).filter(s => s === "free" ? !!this.polKey : !!AI.keys[s]); },
+  sizes: { square: [1024, 1024], wide: [1344, 768], tall: [768, 1344] },
+  async toBlob(src) { const r = await fetch(src); if (!r.ok) throw new Error("HTTP " + r.status); const b = await r.blob(); if (!/^image\//.test(b.type)) throw new Error(LANG === "vi" ? "Máy chủ không trả về hình ảnh." : "Not an image."); return b; },
+  b64Blob(b64, type = "image/png") { const bin = atob(b64); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return new Blob([u8], { type }); },
+  async gen(prompt, { size = "square", source = "auto" } = {}) {
+    const order = source === "auto" ? this.available() : [source];
+    let last;
+    for (const s of order) {
+      try { const blob = await this.one(s, prompt, size); return { blob, source: s }; }
+      catch (e) { last = e; console.warn("IMG", s, e); if (source === "auto" && typeof toast === "function") toast(`${this.sources[s][LANG === "vi" ? "vi" : "en"]}: ${String(e.message || e).slice(0, 120)}`, "warn", 5000); }
+    }
+    throw last || new Error(LANG === "vi" ? "Chưa có nguồn tạo ảnh — mở mục 🔑 Nguồn tạo ảnh để đăng nhập tài khoản AI hoặc nhập khóa." : "No image source configured.");
+  },
+  async one(s, prompt, size) {
+    const [w, h] = this.sizes[size] || this.sizes.square;
+    if (s === "puter") {
+      await AI.loadPuter();
+      if (!puter.auth.isSignedIn()) throw new Error(LANG === "vi" ? "chưa đăng nhập" : "not signed in");
+      let img;
+      try { img = await puter.ai.txt2img(prompt); } catch (e) { throw new Error((e && (e.message || (e.error && e.error.message))) || String(e)); }
+      return this.toBlob(img.src || img);
+    }
+    if (s === "gemini") {
+      const model = AI.cfg.imgGemini || "gemini-2.5-flash-image";
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: "POST", headers: { "x-goog-api-key": AI.keys.gemini, "content-type": "application/json" },
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt + (size === "wide" ? " (khổ ngang 16:9)" : size === "tall" ? " (khổ dọc 9:16)" : "") }] }], generationConfig: { responseModalities: ["IMAGE", "TEXT"] } }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error("Gemini " + r.status + ": " + (j.error && j.error.message || ""));
+      const part = (((j.candidates || [])[0] || {}).content || {}).parts?.find(p => p.inlineData);
+      if (!part) throw new Error(LANG === "vi" ? "Gemini không trả về ảnh." : "No image returned.");
+      return this.b64Blob(part.inlineData.data, part.inlineData.mimeType);
+    }
+    if (s === "openai") {
+      const r = await fetch("https://api.openai.com/v1/images/generations", { method: "POST", headers: { authorization: "Bearer " + AI.keys.openai, "content-type": "application/json" },
+        body: JSON.stringify({ model: AI.cfg.imgOpenai || "gpt-image-1", prompt, size: size === "wide" ? "1536x1024" : size === "tall" ? "1024x1536" : "1024x1024", n: 1 }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error("OpenAI " + r.status + ": " + (j.error && j.error.message || ""));
+      const d = (j.data || [])[0] || {};
+      return d.b64_json ? this.b64Blob(d.b64_json) : this.toBlob(d.url);
+    }
+    // Pollinations: khóa miễn phí lấy tại enter.pollinations.ai (đăng nhập tài khoản)
+    if (!this.polKey) throw new Error(LANG === "vi" ? "chưa có khóa Pollinations" : "no Pollinations key");
+    const url = `https://gen.pollinations.ai/image/${encodeURIComponent(prompt.slice(0, 1500))}?width=${w}&height=${h}&nologo=true&seed=${(Math.random() * 1e6) | 0}`;
+    const r = await fetch(url, { headers: { authorization: "Bearer " + this.polKey } });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error("Pollinations " + r.status + ": " + ((j.error && j.error.message) || "").slice(0, 160)); }
+    const b = await r.blob(); if (!/^image\//.test(b.type)) throw new Error(LANG === "vi" ? "Máy chủ không trả về hình ảnh." : "Not an image.");
+    return b;
+  },
+  // Dùng AI văn bản viết lại mô tả thành câu lệnh vẽ tiếng Anh chi tiết (ảnh đẹp và đúng ý hơn)
+  async enhance(desc, style) {
+    if (!AI.hasCloud() || AI.isManual() || !navigator.onLine) return desc + (style ? ", " + style : "");
+    try {
+      const r = await AI.cloud("You write prompts for image generators. Reply with ONE English prompt only (max 90 words), no quotes, no explanation. Keep every requested element; any text that must appear in the image stays in its original language inside double quotes.", `Description: ${desc}\nStyle: ${style || "auto"}`, 300);
+      return (r.text || "").trim().replace(/^["']|["']$/g, "") || desc;
+    } catch { return desc + (style ? ", " + style : ""); }
+  },
+};
+
 function agentShort(id) { const a = (window.APP && APP.agents || DEFAULT_AGENTS).find(x => x.id === id); return a ? a.short : id; }
 // Tên hiển thị vui: "Mr. Tèo (Giám đốc AI)" — chỉ dùng trên giao diện, không đưa vào văn bản
 function agentLabel(id) { const a = (window.APP && APP.agents || DEFAULT_AGENTS).find(x => x.id === id); return a ? (a.nick ? `${a.nick} (${a.short})` : a.short) : id; }

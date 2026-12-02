@@ -527,6 +527,7 @@ async function pgOffice(el) {
       <textarea class="inp" id="reqInput" rows="3" placeholder="${esc(t("reqPlaceholder"))}"></textarea>
       <div class="row" style="margin-top:8px">
         <label class="btn sm" title="${t("attach")}">📎 ${t("attach")}<input type="file" id="fileInp" multiple hidden accept=".docx,.pdf,.xlsx,.pptx,.txt,.md,.csv,.doc,.xls,.png,.jpg,.jpeg"></label>
+        <button class="btn sm" id="imgBtn" title="${LANG === "vi" ? "Tạo hình ảnh bằng AI" : "Create an image"}">🎨 ${LANG === "vi" ? "Tạo hình ảnh" : "Image"}</button>
         <span class="grow"></span>
         <button class="btn primary" id="sendBtn">🚀 ${t("send")}</button>
       </div>
@@ -546,6 +547,7 @@ async function pgOffice(el) {
   $("#newProjBtn").onclick = () => projectForm(null, p => { APP.projectId = p.id; DB.kset("lastProject", p.id); renderPage(); });
   $("#fileInp").onchange = e => addAttachments([...e.target.files]);
   $("#sendBtn").onclick = submitRequest;
+  $("#imgBtn").onclick = () => imageStudio({ prompt: $("#reqInput").value.trim() });
   $("#reqInput").onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) submitRequest(); };
   const pane = $("#chatPane");
   pane.addEventListener("dragover", e => { e.preventDefault(); pane.classList.add("drop-hi"); });
@@ -561,7 +563,8 @@ function showInfoCard(info) {
     const c = info.c, a = APP.agents.find(x => x.id === c.dept);
     html = `<b style="color:var(--gold)">${esc(a && (c.head || c.boss || c.id === "sup") ? (a.nick ? a.nick + " – " : "") + a.name : (LANG === "vi" ? c.vi : c.en))}</b><div class="small muted">${esc(a ? a.title + " · " + a.dept : (LANG === "vi" ? c.vi : c.en))}</div>
       <div class="mt small"><b>${t("agentInfo")}:</b> ${esc(c.activity || t("idle"))}</div>
-      ${c.history.length ? `<div class="mt small"><b>${t("recent")}:</b><ul style="margin:4px 0;padding-left:18px">${c.history.map(h => `<li>${esc(h)}</li>`).join("")}</ul></div>` : ""}`;
+      ${c.history.length ? `<div class="mt small"><b>${t("recent")}:</b><ul style="margin:4px 0;padding-left:18px">${c.history.map(h => `<li>${esc(h)}</li>`).join("")}</ul></div>` : ""}
+      ${c.pet ? "" : `<button class="btn sm mt" onclick="Office.tummy('${c.id}');this.closest('.info-card').remove()">😖 ${LANG === "vi" ? "Cho đau bụng!" : "Tummy ache!"}</button>`}`;
   } else {
     const z = info.z, a = APP.agents.find(x => x.zone === z.id);
     const people = Office.chars.filter(c => Math.floor(c.x) >= z.x && c.x < z.x + z.w && c.y >= z.y && c.y < z.y + z.d);
@@ -570,6 +573,81 @@ function showInfoCard(info) {
   }
   const x = Math.min(info.x + 12, $("#stage").clientWidth - 300), y = Math.min(info.y + 12, $("#stage").clientHeight - 220);
   host.innerHTML = `<div class="card info-card" style="left:${x}px;top:${y}px"><button class="x" onclick="this.parentElement.remove()">✕</button>${html}</div>`;
+}
+// ================= XƯỞNG HÌNH ẢNH =================
+const IMG_STYLES = () => LANG === "vi"
+  ? [["", "Tự động"], ["photorealistic photo, natural light, high detail", "Ảnh chụp thật"], ["flat vector illustration, clean shapes, soft colors", "Minh họa phẳng"], ["cute chibi cartoon style, pastel colors", "Hoạt hình Chibi"], ["health communication poster, bold title area, clear layout", "Poster truyền thông y tế"], ["clean infographic, icons, simple charts, white background", "Infographic"], ["3D render, soft lighting, isometric", "3D isometric"], ["watercolor painting", "Màu nước"]]
+  : [["", "Auto"], ["photorealistic photo", "Photo"], ["flat vector illustration", "Flat illustration"], ["cute chibi cartoon", "Chibi cartoon"], ["health poster", "Health poster"], ["infographic", "Infographic"], ["3D isometric render", "3D isometric"], ["watercolor", "Watercolor"]];
+function imageStudio(opts = {}) {
+  const vi = LANG === "vi";
+  const srcs = IMG.available();
+  const m = modal(`<h3>🎨 ${vi ? "Tạo hình ảnh bằng AI" : "Create an image"}</h3>
+    <label class="f">${vi ? "Mô tả hình ảnh cần tạo" : "Describe the image"}</label>
+    <textarea class="inp" id="im_p" rows="3" placeholder="${vi ? "VD: Poster tuyên truyền rửa tay 5 thời điểm, điều dưỡng mặc áo blouse trắng đang rửa tay, nền xanh dương nhạt" : "e.g. A nurse washing hands, light blue background"}">${esc(opts.prompt || "")}</textarea>
+    <div class="row">
+      <div class="grow"><label class="f">${vi ? "Phong cách" : "Style"}</label><select class="inp" id="im_st">${IMG_STYLES().map(([v, l]) => `<option value="${esc(v)}">${l}</option>`).join("")}</select></div>
+      <div class="grow"><label class="f">${vi ? "Khổ ảnh" : "Size"}</label><select class="inp" id="im_sz"><option value="square">${vi ? "Vuông 1:1" : "Square"}</option><option value="wide">${vi ? "Ngang 16:9 (slide, banner)" : "Wide 16:9"}</option><option value="tall">${vi ? "Dọc 9:16 (poster, điện thoại)" : "Tall 9:16"}</option></select></div>
+      <div class="grow"><label class="f">${vi ? "Dùng nguồn" : "Source"}</label><select class="inp" id="im_src"><option value="auto">${vi ? "Tự động" : "Auto"}</option>${srcs.map(s => `<option value="${s}">${IMG.sources[s][vi ? "vi" : "en"]}</option>`).join("")}</select></div>
+    </div>
+    <details class="mt" ${srcs.length ? "" : "open"}><summary class="small"><b>🔑 ${vi ? "Nguồn tạo ảnh" : "Image sources"}</b> ${srcs.length ? `<span class="muted">(${vi ? "đang có" : "ready"}: ${srcs.map(s => IMG.sources[s][vi ? "vi" : "en"]).join(", ")})</span>` : `<span style="color:var(--amber)">${vi ? "— chưa có, hãy kết nối một nguồn" : "— none yet"}</span>`}</summary>
+      <div class="card mt" style="padding:10px">
+        <div class="row">${AI.keys.puter ? `<span class="small">✔ ${vi ? "Đã đăng nhập tài khoản AI (Puter)" : "Signed in (Puter)"}</span>` : `<button class="btn gold sm" id="im_puter">🔓 ${vi ? "Đăng nhập tài khoản AI (Puter) — tạo ảnh không cần khóa" : "Sign in (Puter)"}</button>`}</div>
+        <div class="row mt"><span class="small">🌸 ${vi ? "Hoặc khóa Pollinations miễn phí" : "Or a free Pollinations key"} (<a href="https://enter.pollinations.ai" target="_blank" rel="noopener">${vi ? "đăng nhập & lấy khóa" : "get a key"} ↗</a>):</span>${pwField("im_pk", IMG.polKey ? "•••••••• (" + (vi ? "đã lưu" : "saved") + ")" : "pk_… / sk_…")}<button class="btn sm" id="im_pks">💾</button></div>
+        <p class="small muted">${vi ? "Đã có khóa Gemini hoặc OpenAI ở Cài đặt → AI thì cũng tạo ảnh được." : "Gemini/OpenAI keys from Settings → AI also work."}</p>
+      </div></details>
+    <label class="row small mt"><input type="checkbox" id="im_en" ${AI.hasCloud() && !AI.isManual() ? "checked" : "disabled"}> ${vi ? "Nhờ AI viết lại mô tả chi tiết (tiếng Anh) để ảnh đẹp, đúng ý hơn" : "Let AI enhance the prompt"}</label>
+    <p class="small muted">${vi ? "⚠ Không đưa thông tin định danh người bệnh vào mô tả — mô tả được gửi tới dịch vụ tạo ảnh trực tuyến. AI vẽ chữ tiếng Việt thường chưa chuẩn: nên thêm chữ sau bằng PowerPoint/Canva." : "Do not include patient identifiers."}</p>
+    <div id="im_out" class="center mt" style="min-height:60px"></div>
+    <div class="actions"><button class="btn" data-close>${t("close")}</button><button class="btn" id="im_dl" disabled>⬇ ${vi ? "Tải ảnh PNG" : "Download PNG"}</button><button class="btn" id="im_sv" disabled>💾 ${vi ? "Lưu vào dự án" : "Save to project"}</button><button class="btn primary" id="im_go">🎨 ${vi ? "Tạo ảnh" : "Generate"}</button></div>`, { wide: true });
+  let cur = null;
+  const out = $("#im_out", m.el);
+  if (!window.puter) AI.loadPuter().catch(() => { });
+  const reopen = () => { const p = $("#im_p", m.el).value; m.close(); imageStudio({ prompt: p }); };
+  if ($("#im_puter", m.el)) $("#im_puter", m.el).onclick = async () => { try { await AI.loginPuter(); toast(vi ? "Đã đăng nhập tài khoản AI." : "Signed in.", "ok"); updateStatus(); reopen(); } catch (e) { toast((e && e.message) || (vi ? "Chưa đăng nhập (cửa sổ bị đóng/chặn)." : "Sign-in cancelled."), "warn"); } };
+  $("#im_pks", m.el).onclick = async () => { const k = $("#im_pk", m.el).value.trim(); if (!k) return; await IMG.setPolKey(k); await audit("img_key_set", "pollinations"); toast(vi ? "Đã lưu khóa Pollinations." : "Key saved.", "ok"); reopen(); };
+  $("#im_go", m.el).onclick = async () => {
+    const desc = $("#im_p", m.el).value.trim(); if (!desc) return toast(vi ? "Nhập mô tả hình ảnh." : "Enter a description.", "warn");
+    if (PII.scan(desc).length) return toast(vi ? "Mô tả có thông tin định danh người bệnh — hãy bỏ đi trước khi tạo ảnh." : "Remove patient identifiers first.", "err", 7000);
+    const go = $("#im_go", m.el); go.disabled = true;
+    out.innerHTML = `<div class="muted">⏳ ${vi ? "Mr. Lầy đang vẽ… (10–60 giây)" : "Drawing… (10–60 s)"}</div>`;
+    Office.emit("dept_start", { dept: "media" }); Office.emit("working", { dept: "media", text: vi ? "Vẽ hình ảnh" : "Drawing" });
+    try {
+      const style = $("#im_st", m.el).value;
+      const prompt = $("#im_en", m.el).checked ? await IMG.enhance(desc, style) : desc + (style ? ", " + style : "");
+      const r = await IMG.gen(prompt, { size: $("#im_sz", m.el).value, source: $("#im_src", m.el).value });
+      cur = { id: uid("i"), projectId: APP.projectId || null, desc, prompt, source: r.source, size: $("#im_sz", m.el).value, blob: r.blob, ts: Date.now(), by: APP.user.displayName };
+
+      const url = URL.createObjectURL(r.blob);
+      out.innerHTML = `<img src="${url}" style="max-width:100%;max-height:52vh;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.35)"><div class="small muted mt">${esc(IMG.sources[r.source][vi ? "vi" : "en"])}${prompt !== desc ? ` · <span title="${esc(prompt)}">${vi ? "mô tả đã được AI viết lại" : "enhanced prompt"}</span>` : ""}</div>`;
+      $("#im_dl", m.el).disabled = false; $("#im_sv", m.el).disabled = false;
+      await audit("image_create", desc.slice(0, 120));
+      Office.emit("dept_done", { dept: "media" });
+    } catch (e) { out.innerHTML = `<div class="msg err">✖ ${esc(e.message || String(e))}</div>`; Office.emit("error", { dept: "media", msg: e.message }); }
+    go.disabled = false; go.textContent = "🔁 " + (vi ? "Tạo lại" : "Regenerate");
+    setTimeout(() => { if (!Orch.current) Office.emit("idle"); }, 4000);
+  };
+  $("#im_dl", m.el).onclick = () => cur && downloadImage(cur);
+  $("#im_sv", m.el).onclick = async () => { if (!cur) return; await DB.put("images", cur); touchProject(cur.projectId); toast(vi ? "Đã lưu ảnh vào dự án (xem ở Dự án / Kho dữ liệu)." : "Saved.", "ok"); $("#im_sv", m.el).disabled = true; };
+}
+// Xuất ảnh PNG (chuyển định dạng nếu nguồn trả về JPEG/WebP)
+async function downloadImage(im) {
+  const name = safeName((im.desc || "hinh-anh").slice(0, 50)) + ".png";
+  let blob = im.blob;
+  if (blob.type !== "image/png") {
+    try { const bmp = await createImageBitmap(blob); const cv = document.createElement("canvas"); cv.width = bmp.width; cv.height = bmp.height; cv.getContext("2d").drawImage(bmp, 0, 0); blob = await new Promise(r => cv.toBlob(r, "image/png")); } catch { }
+  }
+  downloadBlob(blob, name);
+  audit("image_export", name);
+}
+const blobToDataUrl = b => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); });
+const dataUrlToBlob = async u => (await fetch(u)).blob();
+function viewImage(im) {
+  const url = URL.createObjectURL(im.blob), vi = LANG === "vi";
+  const m = modal(`<h3>🖼 ${esc(im.desc.slice(0, 80))}</h3><div class="center"><img src="${url}" style="max-width:100%;max-height:65vh;border-radius:10px"></div>
+    <p class="small muted">${fmtTime(im.ts)} · ${esc(im.by || "")} · ${esc((IMG.sources[im.source] || {})[vi ? "vi" : "en"] || im.source)}</p>
+    <div class="actions"><button class="btn" data-close>${t("close")}</button><button class="btn danger" id="vi_del">🗑 ${t("del")}</button><button class="btn primary" id="vi_dl">⬇ ${vi ? "Tải PNG" : "Download"}</button></div>`, { wide: true });
+  $("#vi_dl", m.el).onclick = () => downloadImage(im);
+  $("#vi_del", m.el).onclick = async () => { if (!(await confirmDlg(vi ? "Xóa vĩnh viễn hình ảnh này?" : "Delete this image?"))) return; await DB.del("images", im.id); await audit("image_delete", im.desc.slice(0, 80)); m.close(); renderPage(); };
 }
 async function addAttachments(files) {
   if (!APP.projectId) return toast(t("needProject"), "warn");
@@ -596,6 +674,8 @@ async function submitRequest() {
   if (!APP.projectId) return toast(t("needProject"), "warn");
   // trả lời câu hỏi bổ sung của Giám đốc AI
   const asking = (await DB.all("tasks")).find(x => x.projectId === APP.projectId && x.status === "ASKING");
+  // Yêu cầu tạo hình ảnh → mở Xưởng hình ảnh với mô tả có sẵn
+  if (!asking && /^(hãy\s+)?(tạo|vẽ|thiết kế|làm)\s+(một\s+|1\s+|cho tôi\s+)*(bức\s+|tấm\s+|cái\s+)?(hình|ảnh|tranh|poster|áp phích|banner|logo|minh họa|minh hoạ|infographic)/i.test(txt)) { $("#reqInput").value = ""; return imageStudio({ prompt: txt }); }
   $("#reqInput").value = "";
   if (asking) { Orch.answer(asking.id, txt); return; }
   const task = await Orch.create(txt, APP.projectId, APP.attachments.filter(d => d.projectId === APP.projectId).map(d => d.id));
@@ -830,9 +910,13 @@ const Orch = {
             if (!ok) { await this.save(tk, { status: "ERROR", error: vi ? "Người dùng không đồng ý chi phí." : "Cost not approved.", errorAt: "ASSIGNING" }); return; }
           }
         }
+        // Họp giao ban: tất cả nhân viên AI vào phòng họp, rồi mới về chỗ bắt đầu làm việc
+        this.log(tk, agentLabel("director"), vi ? "Họp giao ban toàn văn phòng trước khi làm việc." : "Kick-off meeting with all staff.", "sys");
+        Office.emit("meeting_all");
+        await sleep(13000); await this.gate(tk);
+        Office.emit("meeting_end");
         Office.emit("assign", { depts: [...new Set(tk.subtasks.map(s => s.dept))] });
         await sleep(2500 + tk.subtasks.length * 2200); await this.gate(tk);
-        if (tk.subtasks.length >= 3) { Office.emit("meeting", { depts: tk.subtasks.map(s => s.dept) }); await sleep(4000); }
       }
 
       // ĐANG XỬ LÝ + KIỂM SOÁT (trả lại tối đa 2 lần)
@@ -919,6 +1003,7 @@ const Orch = {
   async singleShot(tk, project) {
     const vi = LANG === "vi";
     const dept = SIM.pickDepts(tk.request)[0];
+    Office.emit("meeting_all"); await sleep(9000); Office.emit("meeting_end");
     await this.save(tk, { status: "WORKING" });
     Office.emit("dept_start", { dept }); Office.emit("working", { dept, text: tk.request.slice(0, 80) });
     const ctx = await this.context(tk, tk.request, 12000);
@@ -1129,12 +1214,13 @@ function projectForm(p, done) {
 }
 async function deleteProject(id, after) {
   const p = await DB.get("projects", id); if (!p) return;
-  if (!(can("admin") || p.createdBy === APP.user.username)) return toast(t("noPerm"), "err");
+  if (!(can("admin") || APP.user.guest || p.createdBy === APP.user.username)) return toast(t("noPerm"), "err");
   const ok = await choice("🗑 " + (LANG === "vi" ? "Xóa dự án" : "Delete project"), `<p>${LANG === "vi" ? "Xóa vĩnh viễn dự án" : "Permanently delete"} <b>${esc(p.name)}</b> ${LANG === "vi" ? "cùng toàn bộ tài liệu và nhiệm vụ? Không thể hoàn tác. Nên <b>Xuất dự án (.aiop)</b> để lưu trước." : "with all documents and tasks? This cannot be undone."}</p>`, [{ label: t("cancel"), value: false }, { label: "📤 " + t("exportP"), value: "exp" }, { label: "🗑 " + t("del"), value: true, cls: "danger" }]);
   if (ok === "exp") return exportProject(id);
   if (ok !== true) return;
   for (const d of (await DB.all("docs")).filter(d => d.projectId === id)) await DB.del("docs", d.id);
-  for (const x of (await DB.all("tasks")).filter(x => x.projectId === id)) await DB.del("tasks", x.id);
+  for (const x of (await DB.all("tasks")).filter(x => x.projectId === id)) { if (Orch.current === x.id) await Orch.cancel(x.id); await DB.del("tasks", x.id); }
+  for (const im of (await DB.all("images")).filter(i => i.projectId === id)) await DB.del("images", im.id);
   await DB.del("projects", id); await audit("project_delete", p.name);
   if (APP.projectId === id) { APP.projectId = null; DB.kset("lastProject", null); }
   toast((LANG === "vi" ? "Đã xóa dự án " : "Deleted ") + p.name, "ok");
@@ -1146,19 +1232,23 @@ async function pgProjects(el) {
   const tasks = await DB.all("tasks"), docs = await DB.all("docs");
   const vi = LANG === "vi";
   el.innerHTML = `<div class="page-title"><h2>📁 ${t("projects")}</h2><span class="grow"></span>
-    <label class="btn">📥 ${t("importP")}<input type="file" hidden accept=".aiop" id="impP"></label>
+    <label class="btn" title="${vi ? "Mở (nhập) dự án từ tệp .aiop đã lưu — chọn được nhiều tệp" : "Open project file(s)"}">📂 ${vi ? "Mở dự án từ tệp" : "Open project file"}<input type="file" hidden accept=".aiop,.json,.gz" multiple id="impP"></label>
+    ${ps.length ? `<button class="btn" id="expAll" title="${vi ? "Lưu tất cả dự án vào một tệp .aiop" : "Save all projects to one file"}">💾 ${vi ? "Lưu tất cả" : "Save all"}</button>` : ""}
     <button class="btn primary" id="npBtn">＋ ${t("newProject")}</button></div>
+    <p class="small muted" style="margin-top:-6px">${vi ? "💾 Lưu = tải dự án (hướng dẫn, tài liệu, nhiệm vụ, kết quả, hình ảnh) về máy thành tệp <b>.aiop</b>. 📂 Mở = nạp lại tệp .aiop trên máy này hoặc máy khác. 🗑 Xóa = xóa hẳn dự án khỏi ứng dụng." : "Save = download a .aiop file; Open = load it again; Delete = remove the project."}</p>
     ${ps.length ? `<div class="grid">${ps.map(p => {
       const ts = tasks.filter(x => x.projectId === p.id), over = p.deadline && new Date(p.deadline + "T23:59") < new Date() && ts.some(x => x.status !== "DONE");
-      const own = can("admin") || p.createdBy === APP.user.username;
+      const own = can("admin") || APP.user.guest || p.createdBy === APP.user.username;
       return `<div class="card"><div class="row"><h3 style="color:var(--gold);margin:0;cursor:pointer" class="grow" onclick="go('projects','${p.id}')">${esc(p.name)}</h3>
-        ${can("user") ? `<button class="btn sm icon" title="${t("edit")}" data-pe="${p.id}">✏️</button>` : ""}${own ? `<button class="btn sm icon" title="${t("del")}" data-pd="${p.id}">🗑</button>` : ""}</div>
+        ${can("user") ? `<button class="btn sm icon" title="${t("edit")}" data-pe="${p.id}">✏️</button>` : ""}<button class="btn sm icon" title="${vi ? "Lưu dự án ra tệp .aiop" : "Save to file"}" data-px="${p.id}">💾</button>${own ? `<button class="btn sm icon" title="${t("del")}" data-pd="${p.id}">🗑</button>` : ""}</div>
       <div class="small muted">${esc(p.unit || "")} · ${esc(p.owner || "")}</div><p class="small">${esc((p.desc || "").slice(0, 140))}</p>
       <div class="small">📄 ${docs.filter(d => d.projectId === p.id).length} · 📋 ${docs.filter(d => d.projectId === p.id && d.isTemplate).length} ${vi ? "biểu mẫu" : "templates"} · 🧾 ${ts.length} ${p.instructions ? "· 📌" : ""} · 🧠 ${p.skillMode === "custom" ? (p.skills || []).length + " skill" : (vi ? "tự động" : "auto")} ${p.deadline ? `· ⏰ <span style="color:${over ? "var(--red)" : "inherit"}">${esc(p.deadline)}</span>` : ""}</div>
       <div class="row mt"><button class="btn sm primary" onclick="go('projects','${p.id}')">${t("open")}</button><button class="btn sm" onclick="APP.projectId='${p.id}';DB.kset('lastProject','${p.id}');go('office')">🏢 ${t("office")}</button></div></div>`;
     }).join("")}</div>` : `<div class="card center muted">${t("noProjects")}</div>`}`;
   $("#npBtn").onclick = () => projectForm(null, p => go("projects", p.id));
-  $("#impP").onchange = e => importProject(e.target.files[0]);
+  $("#impP").onchange = async e => { const fs = [...e.target.files]; for (const f of fs) await importProject(f, fs.length > 1); if (fs.length > 1) renderPage(); };
+  if ($("#expAll")) $("#expAll").onclick = () => exportAllProjects();
+  $$("[data-px]").forEach(b => b.onclick = () => exportProject(b.dataset.px));
   $$("[data-pe]").forEach(b => b.onclick = async () => projectForm(await DB.get("projects", b.dataset.pe), () => renderPage()));
   $$("[data-pd]").forEach(b => b.onclick = () => deleteProject(b.dataset.pd, () => renderPage()));
 }
@@ -1167,16 +1257,18 @@ async function projectDetail(el, id) {
   const vi = LANG === "vi";
   const docs = (await DB.all("docs")).filter(d => d.projectId === id).sort((a, b) => (b.isTemplate ? 1 : 0) - (a.isTemplate ? 1 : 0) || b.addedAt - a.addedAt);
   const tasks = (await DB.all("tasks")).filter(x => x.projectId === id).sort((a, b) => b.createdAt - a.createdAt);
-  const own = can("admin") || p.createdBy === APP.user.username;
+  const own = can("admin") || APP.user.guest || p.createdBy === APP.user.username;
+  const imgs = (await DB.all("images")).filter(i => i.projectId === id).sort((a, b) => b.ts - a.ts);
   const skillNames = p.skillMode === "custom" ? (p.skills || []).map(s => Skills.get(s)?.name || s) : null;
   el.innerHTML = `<div class="page-title"><button class="btn sm" onclick="go('projects')">‹</button><h2>📁 ${esc(p.name)}</h2><span class="grow"></span>
-    ${can("user") ? `<button class="btn" id="pdEdit">✏️ ${t("edit")}</button>` : ""}<button class="btn" id="pdExp">📤 ${t("exportP")}</button>
+    ${can("user") ? `<button class="btn" id="pdEdit">✏️ ${t("edit")}</button>` : ""}<button class="btn" id="pdExp" title="${vi ? "Tải dự án về máy thành tệp .aiop" : "Download as .aiop"}">💾 ${vi ? "Lưu dự án" : "Save project"}</button><button class="btn" id="pdImg">🎨 ${vi ? "Tạo hình ảnh" : "Image"}</button>
     <button class="btn primary" onclick="APP.projectId='${p.id}';DB.kset('lastProject','${p.id}');go('office')">🏢 ${vi ? "Giao việc" : "Assign work"}</button>
     ${own ? `<button class="btn danger" id="pdDel">🗑 ${t("del")}</button>` : ""}</div>
     <div class="small muted" style="margin:-8px 0 12px">${esc(p.unit || "")} · ${t("pOwner")}: ${esc(p.owner || "")} · ${t("pDeadline")}: ${esc(p.deadline || "—")} · ${t("autosaved")} ${fmtTime(p.updatedAt)}</div>
     <div class="grid" style="grid-template-columns:1.4fr 1fr;align-items:start">
       <div>
         <div class="card"><h3>🧾 ${t("tasks")} (${tasks.length})</h3><table class="tbl">${tasks.map(x => `<tr><td><b>${x.code}</b> ${stBadge(x.status)}<div class="small">${esc(x.request.slice(0, 140))}</div><div class="small muted">${fmtTime(x.createdAt)} · ${esc(x.createdByName || "")}</div></td><td><button class="btn sm" onclick="openTask('${x.id}')">${t("open")}</button></td></tr>`).join("") || `<tr><td class="muted">${vi ? "Chưa có nhiệm vụ. Bấm “Giao việc” để bắt đầu." : "No tasks yet."}</td></tr>`}</table></div>
+        <div class="card mt"><h3>🖼 ${vi ? "Hình ảnh" : "Images"} (${imgs.length})</h3>${imgs.length ? `<div class="row" style="flex-wrap:wrap;gap:8px">${imgs.map(im => `<img data-iv="${im.id}" title="${esc(im.desc)}" style="width:96px;height:96px;object-fit:cover;border-radius:8px;cursor:pointer;border:1px solid var(--line)">`).join("")}</div>` : `<p class="small muted">${vi ? "Chưa có. Bấm 🎨 Tạo hình ảnh." : "None yet."}</p>`}</div>
         <div class="card mt"><h3>📤 ${t("outputs")}</h3><table class="tbl">${(p.outputs || []).slice(0, 20).map(o => `<tr><td>${esc(o.name)} ${o.draft ? '<span class="badge b-wait">NHÁP</span>' : ""}</td><td class="small muted">${fmtTime(o.ts)} · ${esc(o.by || "")}</td></tr>`).join("") || `<tr><td class="muted">—</td></tr>`}</table></div>
       </div>
       <div>
@@ -1195,6 +1287,8 @@ async function projectDetail(el, id) {
   const e2 = $("#pdIns"); if (e2) e2.onclick = () => projectForm(p, reload);
   const e3 = $("#pdSk"); if (e3) e3.onclick = () => projectForm(p, reload);
   $("#pdExp").onclick = () => exportProject(id);
+  $("#pdImg").onclick = () => { APP.projectId = id; DB.kset("lastProject", id); imageStudio({}); };
+  $$("[data-iv]").forEach(x => { const im = imgs.find(i => i.id === x.dataset.iv); x.src = URL.createObjectURL(im.blob); x.onclick = () => viewImage(im); });
   const del = $("#pdDel"); if (del) del.onclick = () => deleteProject(id);
   const pf = $("#pdFiles"); if (pf) pf.onchange = async e => { const keep = APP.projectId; APP.projectId = id; await addAttachments([...e.target.files]); APP.projectId = keep; APP.attachments = []; reload(); };
   const pp = $("#pdPaste"); if (pp) pp.onclick = () => {
@@ -1205,29 +1299,51 @@ async function projectDetail(el, id) {
   $$("[data-dv]").forEach(b => b.onclick = async () => { const d = await DB.get("docs", b.dataset.dv); modal(`<h3>📄 ${esc(d.name)}</h3><div class="doc-view result">${esc(d.text || d.warn || "")}</div><div class="actions"><button class="btn" data-close>${t("close")}</button></div>`, { wide: true }); });
   $$("[data-dd]").forEach(b => b.onclick = async () => { if (await confirmDlg(t("confirmDel"))) { await DB.del("docs", b.dataset.dd); reload(); } });
 }
-async function exportProject(id) {
+// Gói một dự án (kèm tài liệu, nhiệm vụ, kết quả, hình ảnh) thành đối tượng .aiop
+async function projectPkg(id) {
   const p = await DB.get("projects", id);
   const docs = (await DB.all("docs")).filter(d => d.projectId === id);
   const tasks = (await DB.all("tasks")).filter(x => x.projectId === id);
-  const pkg = { format: "aiop", version: 1, exportedAt: Date.now(), exportedBy: APP.user.displayName, "project.json": p, inputs: docs, drafts: tasks, "history.log": tasks.flatMap(x => x.log.map(l => `${new Date(l.ts).toISOString()} [${x.code}] ${l.who}: ${l.text}`)) };
+  const images = [];
+  for (const im of (await DB.all("images")).filter(i => i.projectId === id)) { const { blob, ...rest } = im; images.push({ ...rest, data: await blobToDataUrl(blob) }); }
+  return { format: "aiop", version: 2, exportedAt: Date.now(), exportedBy: APP.user.displayName, "project.json": p, inputs: docs, drafts: tasks, images, "history.log": tasks.flatMap(x => (x.log || []).map(l => `${new Date(l.ts).toISOString()} [${x.code}] ${l.who}: ${l.text}`)) };
+}
+async function exportProject(id) {
+  const pkg = await projectPkg(id), p = pkg["project.json"];
   downloadBlob(await gzipJson(pkg), safeName(p.name) + ".aiop");
   await audit("project_export", p.name);
+  toast((LANG === "vi" ? "Đã lưu dự án ra tệp " : "Saved ") + safeName(p.name) + ".aiop", "ok");
 }
-async function importProject(file) {
+async function exportAllProjects() {
+  const ps = await DB.all("projects"); if (!ps.length) return;
+  const projects = []; for (const p of ps) projects.push(await projectPkg(p.id));
+  downloadBlob(await gzipJson({ format: "aiop-bundle", version: 2, exportedAt: Date.now(), projects }), "tat-ca-du-an-" + new Date().toISOString().slice(0, 10) + ".aiop");
+  await audit("project_export_all", ps.length + " dự án");
+  toast((LANG === "vi" ? "Đã lưu " : "Saved ") + ps.length + (LANG === "vi" ? " dự án vào một tệp." : " projects."), "ok");
+}
+async function importOnePkg(pkg) {
+  const p = { ...pkg["project.json"] };
+  if (!p || !p.name) throw new Error(LANG === "vi" ? "Tệp không có dữ liệu dự án" : "No project data");
+  if (!p.id || await DB.get("projects", p.id)) p.id = uid("p");
+  const map = {};
+  await DB.put("projects", { ...p, updatedAt: Date.now() });
+  for (const d of pkg.inputs || []) { const nid = uid("d"); map[d.id] = nid; await DB.put("docs", { ...d, id: nid, projectId: p.id }); }
+  for (const x of pkg.drafts || []) await DB.put("tasks", { ...x, id: uid("t"), projectId: p.id, docIds: (x.docIds || []).map(i => map[i] || i), status: ["AWAITING", "DONE", "REJECTED", "ERROR"].includes(x.status) ? x.status : "ERROR" });
+  for (const im of pkg.images || []) { try { const { data, ...rest } = im; await DB.put("images", { ...rest, id: uid("i"), projectId: p.id, blob: await dataUrlToBlob(data) }); } catch { } }
+  await audit("project_import", p.name);
+  return p;
+}
+async function importProject(file, quiet) {
   if (!file) return;
   try {
-    const pkg = await gunzipJson(file);
-    if (pkg.format !== "aiop") throw new Error("format");
-    const p = pkg["project.json"];
-    const exists = await DB.get("projects", p.id);
-    if (exists) p.id = uid("p");
-    const map = {};
-    await DB.put("projects", { ...p, updatedAt: Date.now() });
-    for (const d of pkg.inputs || []) { const nid = uid("d"); map[d.id] = nid; await DB.put("docs", { ...d, id: nid, projectId: p.id }); }
-    for (const x of pkg.drafts || []) await DB.put("tasks", { ...x, id: uid("t"), projectId: p.id, docIds: (x.docIds || []).map(i => map[i] || i), status: ["AWAITING", "DONE", "REJECTED", "ERROR"].includes(x.status) ? x.status : "ERROR" });
-    await audit("project_import", p.name);
-    toast(t("saved") + " " + p.name, "ok"); go("projects", p.id);
-  } catch (e) { toast(t("readFail") + ": " + e.message, "err"); }
+    let pkg;
+    try { pkg = await gunzipJson(file); } catch { pkg = JSON.parse(await file.text()); } // tệp .aiop nén hoặc JSON thường
+    const list = pkg.format === "aiop-bundle" ? pkg.projects || [] : pkg.format === "aiop" ? [pkg] : null;
+    if (!list) throw new Error(LANG === "vi" ? "không phải tệp dự án .aiop" : "not a .aiop file");
+    let last; for (const one of list) last = await importOnePkg(one);
+    toast((LANG === "vi" ? "Đã mở " : "Opened ") + (list.length > 1 ? list.length + (LANG === "vi" ? " dự án" : " projects") : last.name), "ok");
+    if (!quiet) list.length === 1 ? go("projects", last.id) : (APP.sub = null, renderPage());
+  } catch (e) { toast(t("readFail") + " " + file.name + ": " + e.message, "err", 8000); }
 }
 
 // ================= BẢNG ĐIỀU HÀNH =================
@@ -1261,35 +1377,81 @@ async function pgDashboard(el) {
 // ================= KHO DỮ LIỆU =================
 async function pgArchive(el) {
   const projects = await DB.all("projects");
+  const vi = LANG === "vi", del = can("user");
   el.innerHTML = `<div class="page-title"><h2>🗄️ ${t("archive")}</h2></div>
     <div class="card"><div class="row"><input class="inp grow" id="arQ" placeholder="${esc(t("searchPh"))}" style="flex:3">
+      <select class="inp" id="arK" style="flex:1"><option value="">${vi ? "Loại: tất cả" : "Type: all"}</option><option value="task">🧾 ${vi ? "Kết quả nhiệm vụ" : "Task results"}</option><option value="img">🖼 ${vi ? "Hình ảnh" : "Images"}</option><option value="doc">📄 ${vi ? "Tài liệu" : "Documents"}</option></select>
       <select class="inp" id="arP" style="flex:1"><option value="">${t("project")}: ${t("all")}</option>${projects.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select>
       <select class="inp" id="arD" style="flex:1"><option value="">${t("dept")}: ${t("all")}</option>${APP.agents.map(a => `<option value="${a.id}">${esc(a.short)}</option>`).join("")}</select>
       <select class="inp" id="arS" style="flex:1"><option value="">${t("status")}: ${t("all")}</option>${["AWAITING", "DONE", "REJECTED", "ERROR"].map(s => `<option value="${s}">${t("st_" + s)}</option>`).join("")}</select>
       <input class="inp" type="date" id="arF" style="flex:1" title="${t("time")}"></div></div>
     <div id="arRes" class="mt"></div>`;
+  let shown = [];
   const run = async () => {
     const q = fold($("#arQ").value).split(/\s+/).filter(Boolean);
-    const P = $("#arP").value, D = $("#arD").value, S = $("#arS").value, Fd = $("#arF").value ? new Date($("#arF").value).getTime() : 0;
-    const tasks = await DB.all("tasks"), docs = await DB.all("docs");
-    const pn = id => (projects.find(p => p.id === id) || {}).name || "";
+    const K = $("#arK").value, P = $("#arP").value, D = $("#arD").value, S = $("#arS").value, Fd = $("#arF").value ? new Date($("#arF").value).getTime() : 0;
+    const tasks = await DB.all("tasks"), docs = await DB.all("docs"), images = await DB.all("images");
+    const pn = id => (projects.find(p => p.id === id) || {}).name || (vi ? "(không thuộc dự án)" : "(no project)");
+    const ck = key => del ? `<td style="width:28px"><input type="checkbox" data-ck="${key}"></td>` : "";
+    const rm = key => del ? `<button class="btn sm danger" data-rm="${key}" title="${t("del")}">🗑</button>` : "";
     const res = [];
     const score = (txt) => { if (!q.length) return 1; const f = fold(txt); let s = 0; for (const w of q) { const c = f.split(w).length - 1; if (!c) return 0; s += c; } return s; };
     const snip = txt => { const f = fold(txt); const i = q.length ? f.indexOf(q[0]) : 0; return esc(txt.slice(Math.max(0, i - 80), i + 200)); };
-    for (const x of tasks) {
+    if (!K || K === "task") for (const x of tasks) {
       if ((P && x.projectId !== P) || (S && x.status !== S) || (D && !(x.subtasks || []).some(s => s.dept === D)) || x.createdAt < Fd) continue;
       const txt = x.request + "\n" + (x.document || "") + "\n" + (x.report || "");
-      const s = score(txt); if (s) res.push({ s, h: `<tr><td>🧾 <b>${x.code}</b> ${stBadge(x.status)}<div class="small">${esc(x.request)}</div><div class="small muted">${snip(txt)}…</div></td><td class="small muted">${esc(pn(x.projectId))}<br>${fmtTime(x.createdAt)}<br>${esc(x.createdByName || "")}</td><td><button class="btn sm" onclick="openTask('${x.id}')">${t("open")}</button></td></tr>` });
+      const s = score(txt), key = "task:" + x.id;
+      if (s) res.push({ s, ts: x.createdAt, key, h: `<tr>${ck(key)}<td>🧾 <b>${x.code}</b> ${stBadge(x.status)}<div class="small">${esc(x.request)}</div><div class="small muted">${snip(txt)}…</div></td><td class="small muted">${esc(pn(x.projectId))}<br>${fmtTime(x.createdAt)}<br>${esc(x.createdByName || "")}</td><td class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="openTask('${x.id}')">${t("open")}</button>${rm(key)}</td></tr>` });
     }
-    if (!D && !S) for (const d of docs) {
+    if ((!K || K === "img") && !D && !S) for (const im of images) {
+      if ((P && im.projectId !== P) || im.ts < Fd) continue;
+      const s = score((im.desc || "") + "\n" + (im.prompt || "")), key = "img:" + im.id;
+      if (s) res.push({ s, ts: im.ts, key, h: `<tr>${ck(key)}<td class="row" style="flex-wrap:nowrap;align-items:flex-start"><img data-th="${im.id}" style="width:64px;height:64px;object-fit:cover;border-radius:6px;cursor:pointer"><div>🖼 <b>${esc((im.desc || "").slice(0, 120))}</b><div class="small muted">${esc((IMG.sources[im.source] || {})[vi ? "vi" : "en"] || im.source || "")}</div></div></td><td class="small muted">${esc(pn(im.projectId))}<br>${fmtTime(im.ts)}<br>${esc(im.by || "")}</td><td class="row" style="flex-wrap:nowrap"><button class="btn sm" data-imdl="${im.id}">⬇ PNG</button>${rm(key)}</td></tr>` });
+    }
+    if ((!K || K === "doc") && !D && !S) for (const d of docs) {
       if ((P && d.projectId !== P) || d.addedAt < Fd) continue;
-      const s = score(d.name + "\n" + (d.text || "")); if (s) res.push({ s, h: `<tr><td>📄 <b>${esc(d.name)}</b><div class="small muted">${snip(d.text || "")}…</div></td><td class="small muted">${esc(pn(d.projectId))}<br>${fmtTime(d.addedAt)}</td><td><button class="btn sm" onclick="go('projects','${d.projectId}')">${t("open")}</button></td></tr>` });
+      const s = score(d.name + "\n" + (d.text || "")), key = "doc:" + d.id;
+      if (s) res.push({ s, ts: d.addedAt, key, h: `<tr>${ck(key)}<td>📄 <b>${esc(d.name)}</b><div class="small muted">${snip(d.text || "")}…</div></td><td class="small muted">${esc(pn(d.projectId))}<br>${fmtTime(d.addedAt)}</td><td class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="go('projects','${d.projectId}')">${t("open")}</button>${rm(key)}</td></tr>` });
     }
-    res.sort((a, b) => b.s - a.s);
-    $("#arRes").innerHTML = `<div class="card"><div class="small muted">${res.length} ${LANG === "vi" ? "kết quả" : "results"}</div><table class="tbl">${res.slice(0, 100).map(r => r.h).join("")}</table></div>`;
+    res.sort((a, b) => b.s - a.s || b.ts - a.ts);
+    shown = res.slice(0, 200);
+    $("#arRes").innerHTML = `<div class="card"><div class="row"><span class="small muted">${res.length} ${vi ? "kết quả" : "results"}${res.length > 200 ? (vi ? " (hiện 200 mục đầu)" : " (first 200 shown)") : ""}</span><span class="grow"></span>
+      ${del && shown.length ? `<label class="small row"><input type="checkbox" id="arAll"> ${vi ? "Chọn tất cả" : "Select all"}</label><button class="btn sm danger" id="arDelSel" disabled>🗑 ${vi ? "Xóa mục đã chọn" : "Delete selected"}</button><button class="btn sm danger" id="arDelAll">🗑 ${vi ? "Xóa tất cả mục đang hiển thị" : "Delete all shown"}</button>` : ""}</div>
+      <table class="tbl">${shown.map(r => r.h).join("")}</table></div>`;
+    $$("[data-th]").forEach(x => { const im = images.find(i => i.id === x.dataset.th); x.src = URL.createObjectURL(im.blob); x.onclick = () => viewImage(im); });
+    $$("[data-imdl]").forEach(x => x.onclick = () => downloadImage(images.find(i => i.id === x.dataset.imdl)));
+    $$("[data-rm]").forEach(x => x.onclick = () => removeArchiveItems([x.dataset.rm], run));
+    const sel = () => $$("[data-ck]").filter(c => c.checked).map(c => c.dataset.ck);
+    const upd = () => { const b = $("#arDelSel"); if (b) { const n = sel().length; b.disabled = !n; b.textContent = "🗑 " + (vi ? `Xóa mục đã chọn (${n})` : `Delete selected (${n})`); } };
+    $$("[data-ck]").forEach(c => c.onchange = upd);
+    if ($("#arAll")) $("#arAll").onchange = e => { $$("[data-ck]").forEach(c => c.checked = e.target.checked); upd(); };
+    if ($("#arDelSel")) $("#arDelSel").onclick = () => removeArchiveItems(sel(), run);
+    if ($("#arDelAll")) $("#arDelAll").onclick = () => removeArchiveItems(shown.map(r => r.key), run);
   };
-  $$("#arQ,#arP,#arD,#arS,#arF").forEach(e => e.oninput = run);
+  $$("#arQ,#arK,#arP,#arD,#arS,#arF").forEach(e => e.oninput = run);
   run();
+}
+// Xóa kết quả nhiệm vụ / hình ảnh / tài liệu trong Kho dữ liệu
+async function removeArchiveItems(keys, after) {
+  const vi = LANG === "vi";
+  if (!keys.length) return;
+  const n = { task: 0, img: 0, doc: 0 }; keys.forEach(k => n[k.split(":")[0]]++);
+  const desc = [n.task && `${n.task} ${vi ? "kết quả nhiệm vụ" : "task result(s)"}`, n.img && `${n.img} ${vi ? "hình ảnh" : "image(s)"}`, n.doc && `${n.doc} ${vi ? "tài liệu" : "document(s)"}`].filter(Boolean).join(", ");
+  const ok = await choice("🗑 " + (vi ? "Xóa dữ liệu" : "Delete data"), `<p>${vi ? "Xóa vĩnh viễn" : "Permanently delete"} <b>${desc}</b>? ${vi ? "Không thể hoàn tác. Muốn giữ bản sao, hãy <b>💾 Lưu dự án</b> trước." : "This cannot be undone."}</p>`, [{ label: t("cancel"), value: false }, { label: "🗑 " + t("del"), value: true, cls: "danger" }]);
+  if (!ok) return;
+  for (const k of keys) {
+    const [kind, id] = k.split(":");
+    if (kind === "task") {
+      if (Orch.current === id || Orch.queue.includes(id)) await Orch.cancel(id);
+      const tk = await DB.get("tasks", id);
+      if (tk && tk.projectId) { const p = await DB.get("projects", tk.projectId); if (p && p.outputs) { p.outputs = p.outputs.filter(o => o.taskId !== id); await DB.put("projects", p); } }
+      await DB.del("tasks", id);
+    } else if (kind === "img") await DB.del("images", id);
+    else if (kind === "doc") await DB.del("docs", id);
+  }
+  await audit("archive_delete", desc);
+  toast((vi ? "Đã xóa " : "Deleted ") + desc, "ok");
+  refreshTaskViews(); after && after();
 }
 
 // ================= SƠ ĐỒ TỔ CHỨC =================

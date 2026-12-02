@@ -3,15 +3,15 @@
 // ================= LƯU TRỮ =================
 const DB = {
   db: null,
-  stores: ["kv", "users", "projects", "docs", "tasks", "audit", "backups"],
+  stores: ["kv", "users", "projects", "docs", "tasks", "audit", "backups", "images"],
   open() {
     return new Promise((res, rej) => {
-      const r = indexedDB.open("ttdh", 1);
+      const r = indexedDB.open("ttdh", 2); // v2: thêm kho hình ảnh
       r.onupgradeneeded = () => {
         const d = r.result;
         for (const s of this.stores) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s, s === "kv" ? undefined : { keyPath: "id" });
       };
-      r.onsuccess = () => { this.db = r.result; res(); };
+      r.onsuccess = () => { this.db = r.result; this.db.onversionchange = () => this.db.close(); res(); };
       r.onerror = () => rej(r.error);
     });
   },
