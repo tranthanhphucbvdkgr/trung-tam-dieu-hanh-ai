@@ -45,7 +45,17 @@ async function audit(action, detail = "") { await DB.put("audit", { id: uid("a")
 function notify(text, kind = "info", taskId) { APP.notifs.unshift({ ts: Date.now(), text, kind, taskId, read: false }); APP.notifs = APP.notifs.slice(0, 40); renderBell(); }
 
 // ================= KHỞI ĐỘNG =================
+// Cửa sổ bật lên quay về sau khi đăng nhập OpenRouter: gửi mã cho cửa sổ chính rồi tự đóng
+const OR_CALLBACK = (() => {
+  const q = new URLSearchParams(location.search);
+  if (!q.has("orcb")) return false;
+  try { new BroadcastChannel("ttdh-or").postMessage({ code: q.get("code") || "" }); } catch { }
+  document.body.innerHTML = `<div style="font:600 18px 'Segoe UI',sans-serif;color:#fff;background:#0b1630;height:100vh;display:grid;place-items:center;text-align:center">${q.get("code") ? "✔ Đã đăng nhập OpenRouter.<br>Cửa sổ này sẽ tự đóng…" : "Đăng nhập chưa hoàn tất. Bạn có thể đóng cửa sổ này."}</div>`;
+  setTimeout(() => window.close(), 1200);
+  return true;
+})();
 async function boot() {
+  if (OR_CALLBACK) return;
   await DB.open();
   APP.ui = { ...APP.ui, ...(await DB.kget("ui", {})) };
   applyUi();
@@ -360,6 +370,7 @@ async function doLogin(username, pw) {
 }
 async function enterApp(u) {
   APP.user = u; APP.lastActive = Date.now();
+  await AI.load(u.username);
   $("#authScreen").classList.add("hidden");
   $("#app").classList.remove("hidden");
   APP.projectId = (await DB.kget("lastProject")) || null;
@@ -371,7 +382,7 @@ async function enterApp(u) {
 }
 async function logout(reason) {
   if (APP.user) await audit("logout", reason || "");
-  APP.user = null;
+  APP.user = null; await AI.load();
   $("#app").classList.add("hidden"); $("#app").innerHTML = "";
   startAuth();
   if (reason) setTimeout(() => toast(reason, "warn", 8000), 300);
@@ -423,7 +434,8 @@ function updateStatus() {
   const d = $("#statusDot"), tx = $("#statusTxt"); if (!d) return;
   const k = AI.statusKind();
   d.className = "dot " + k;
-  tx.textContent = (k === "on" ? t("online") : k === "off" ? t("offline") : t("simulate")) + (AI.cfg.mode === "auto" ? " · " + t("auto") : "");
+  const cp = AI.cloudOrder()[0];
+  tx.textContent = (k === "on" ? t("online") + (cp ? " · " + CLOUD[cp].short : "") : k === "off" ? t("offline") : t("simulate")) + (AI.cfg.mode === "auto" ? " · " + t("auto") : "");
 }
 function renderBell() {
   const c = $("#bellCnt"); if (!c) return;
@@ -693,7 +705,7 @@ const Orch = {
   async ai(tk, agentId, user, maxTokens, extraSkills = []) {
     const a = this.agent(agentId);
     let prov = AI.route(a, { pii: tk.pii === "local", force: tk.force });
-    if (prov === "claude" && !navigator.onLine) {
+    if (prov === "cloud" && !navigator.onLine) {
       const ch = await choice("📡 " + t("offline"), esc(t("netAsk")), [{ label: t("waitNet"), value: "wait" }, { label: t("useLocal"), value: "local", cls: "primary" }]);
       if (ch === "local") { tk.force = "local"; prov = "local"; }
       else { await new Promise(r => this.netWaiters.push(r)); }
@@ -716,7 +728,7 @@ const Orch = {
     let u = user;
     if (tk.pii === "mask") u = PII.mask(u);
     const ctl = new AbortController(); (this.ctl[tk.id] = this.ctl[tk.id] || {}).abort = ctl;
-    const r = await AI.call(prov, sys, u, maxTokens || (prov === "local" ? 2500 : 6000), ctl.signal);
+    const r = await AI.call(prov, sys, u, maxTokens || (prov === "local" ? 2500 : 6000), ctl.signal, a);
     tk.tokens.in += r.tin; tk.tokens.out += r.tout;
     if (!tk.providers.includes(r.model)) tk.providers.push(r.model);
     return r;
@@ -736,7 +748,7 @@ const Orch = {
         const sample = tk.request + "\n" + (await this.context(tk, tk.request, 30000));
         const found = PII.scan(sample);
         const prov = AI.route(this.agent("director"));
-        if (found.length && prov === "claude") {
+        if (found.length && prov === "cloud") {
           const list = found.map(f => `<li><b>${esc(f.k)}</b> × ${f.n}</li>`).join("");
           const auto = AI.cfg.mode === "auto" && AI.ollamaOk;
           const ch = auto ? "local" : await choice("🛡 " + t("piiTitle"), `<p>${t("piiDesc")}</p><ul>${list}</ul>`, [{ label: t("cancel"), value: null }, { label: t("piiSend"), value: "send" }, ...(AI.ollamaOk ? [{ label: t("piiLocal"), value: "local" }] : []), { label: t("piiMask"), value: "mask", cls: "primary" }]);
@@ -760,7 +772,7 @@ const Orch = {
         const deptList = agentsList.map(a => `- ${a.id}: ${a.dept} — ${a.jobs}`).join("\n");
         // Danh mục skill để Giám đốc AI giao cho từng phòng (chỉ khi dùng Claude — AI cục bộ có ngữ cảnh ngắn)
         const pool = project && project.skillMode === "custom" ? (project.skills || []).map(id => Skills.get(id)).filter(Boolean) : Skills.enabled();
-        const catalog = AI.route(this.agent("director"), { force: tk.force }) === "claude" && pool.length ? "\n\nDANH MỤC SKILL (id — mô tả). Với mỗi việc con, chọn 0–3 skill phù hợp nhất và ghi vào \"skills\":\n" + pool.map(s => `- ${s.id} — ${(s.description || "").slice(0, 160)}`).join("\n") : "";
+        const catalog = AI.route(this.agent("director"), { force: tk.force }) === "cloud" && pool.length ? "\n\nDANH MỤC SKILL (id — mô tả). Với mỗi việc con, chọn 0–3 skill phù hợp nhất và ghi vào \"skills\":\n" + pool.map(s => `- ${s.id} — ${(s.description || "").slice(0, 160)}`).join("\n") : "";
         const u = `YÊU CẦU CỦA NGƯỜI DÙNG:\n${tk.request}\n\n${tk.answers.length ? "THÔNG TIN BỔ SUNG TỪ NGƯỜI DÙNG:\n" + tk.answers.join("\n") + "\n\n" : ""}DỰ ÁN: ${project ? project.name + " – " + (project.desc || "") + " – Đơn vị: " + (project.unit || "") : ""}\n\nTRÍCH TÀI LIỆU DỰ ÁN:\n${ctx || "(không có tài liệu)"}\n\nCÁC PHÒNG CÓ THỂ GIAO VIỆC:\n${deptList}${catalog}\n\nHãy phân tích và lập kế hoạch. Trả về DUY NHẤT một JSON:\n{"analysis":"…","product_type":"…","missing_info":["…"],"ask_user":false,"question":"","subtasks":[{"dept":"<id phòng>","instruction":"<chỉ đạo cụ thể>","skills":["<id skill>"]}]}\nQuy tắc: tối đa 5 việc con, sắp theo thứ tự thực hiện; chỉ đặt ask_user=true khi thiếu thông tin then chốt khiến không thể bắt đầu (thiếu số liệu thì KHÔNG hỏi mà để các phòng gắn nhãn [CHƯA ĐỦ DỮ LIỆU]).`;
         const r = await this.ai(tk, "director", u, 1500);
         await this.gate(tk);
@@ -781,7 +793,7 @@ const Orch = {
         if (plan.missing_info && plan.missing_info.length) this.log(tk, agentLabel("director"), (vi ? "Thông tin còn thiếu: " : "Missing info: ") + plan.missing_info.join("; "));
         await this.save(tk, { status: "ASSIGNING" });
         // ước tính chi phí token
-        if (AI.route(this.agent("admin"), { force: tk.force }) === "claude") {
+        if (AI.route(this.agent("admin"), { force: tk.force }) === "cloud") {
           const est = Math.round((ctx.length + 4000) / 3 * (tk.subtasks.length + 2));
           if (est > 40000) {
             const ok = await choice("💰 " + t("costTitle"), esc(t("costDesc", { n: est.toLocaleString() })), [{ label: t("cancel"), value: false }, { label: "OK", value: true, cls: "primary" }]);
@@ -1211,7 +1223,7 @@ async function pgArchive(el) {
 // ================= SƠ ĐỒ TỔ CHỨC =================
 function pgOrg(el) {
   const A = APP.agents.filter(a => a.enabled);
-  const node = (a, boss) => `<div class="card node ${boss ? "boss" : ""}"><canvas width="160" height="150" data-por="${a.id}" style="width:80px;height:75px"></canvas><div><b style="color:var(--gold);font-size:1.1em">${esc(a.nick || a.short)}</b></div>${a.nick ? `<div class="small"><b>${esc(a.short)}</b></div>` : ""}<div class="small">${esc(a.title)}</div><div class="small muted">${esc(a.jobs)}</div><div class="small mt">⚙ ${a.model === "auto" ? t("auto") : a.model === "claude" ? "Claude" : t("offline")}</div></div>`;
+  const node = (a, boss) => `<div class="card node ${boss ? "boss" : ""}"><canvas width="160" height="150" data-por="${a.id}" style="width:80px;height:75px"></canvas><div><b style="color:var(--gold);font-size:1.1em">${esc(a.nick || a.short)}</b></div>${a.nick ? `<div class="small"><b>${esc(a.short)}</b></div>` : ""}<div class="small">${esc(a.title)}</div><div class="small muted">${esc(a.jobs)}</div><div class="small mt">⚙ ${a.model === "auto" ? t("auto") : CLOUD[a.model] ? CLOUD[a.model].short : t("offline")}</div></div>`;
   const lv1 = A.filter(a => a.id === "director"), lv2 = A.filter(a => a.id === "supervisor"), lv4 = A.filter(a => ["qa", "archive"].includes(a.id));
   const lv3 = A.filter(a => !["director", "supervisor", "qa", "archive"].includes(a.id));
   el.innerHTML = `<div class="page-title"><h2>🧩 ${t("org")}</h2><span class="grow"></span>${can("admin") ? `<button class="btn" onclick="go('settings','staff')">✏️ ${t("tabStaff")}</button>` : ""}</div>
@@ -1221,7 +1233,7 @@ function pgOrg(el) {
 
 // ================= CÀI ĐẶT =================
 async function pgSettings(el) {
-  const tabs = [["ai", t("tabAI"), "admin"], ["skills", "🧠 Skill", "admin"], ["staff", t("tabStaff"), "admin"], ["users", t("tabUsers"), "admin"], ["ui", t("tabUI"), "viewer"], ["account", t("myAccount"), "viewer"], ["log", t("tabLog"), "admin"], ["backup", t("tabBackup"), "admin"], ["about", t("tabAbout"), "viewer"], ...(License.ownerKey ? [["issue", "👑 " + (LANG === "vi" ? "Cấp Key" : "Issue keys"), "admin"]] : [])].filter(x => can(x[2]));
+  const tabs = [["ai", t("tabAI"), "user"], ["skills", "🧠 Skill", "admin"], ["staff", t("tabStaff"), "admin"], ["users", t("tabUsers"), "admin"], ["ui", t("tabUI"), "viewer"], ["account", t("myAccount"), "viewer"], ["log", t("tabLog"), "admin"], ["backup", t("tabBackup"), "admin"], ["about", t("tabAbout"), "viewer"], ...(License.ownerKey ? [["issue", "👑 " + (LANG === "vi" ? "Cấp Key" : "Issue keys"), "admin"]] : [])].filter(x => can(x[2]));
   let cur = APP.sub && tabs.find(x => x[0] === APP.sub) ? APP.sub : tabs[0][0];
   el.innerHTML = `<div class="page-title"><h2>⚙️ ${t("settings")}</h2></div><div class="tabs">${tabs.map(([k, l]) => `<button data-k="${k}" class="${k === cur ? "on" : ""}">${esc(l)}</button>`).join("")}</div><div id="setBody"></div>`;
   $$(".tabs button", el).forEach(b => b.onclick = () => { APP.sub = b.dataset.k; pgSettings(el); });
@@ -1297,38 +1309,91 @@ async function setIssue(b) {
   $("#is_rm").onclick = async () => { if (!(await confirmDlg(vi ? "Gỡ khóa ký khỏi trình duyệt này? Bạn sẽ cần nạp lại tệp khóa ký để cấp Key." : "Remove signing key?"))) return; await License.removeOwner(); location.reload(); };
 }
 async function setAI(b) {
-  const c = AI.cfg, ol = await AI.checkOllama();
-  b.innerHTML = `<div class="grid" style="grid-template-columns:1fr 1fr">
-    <div class="card"><h3>🧠 ${t("aiMode")}</h3>
+  const vi = LANG === "vi", admin = can("admin");
+  const c = AI.cfg, ol = admin ? await AI.checkOllama() : { ok: false, models: [] };
+  const saved = p => AI.keyScope[p] === "own" ? (vi ? "đã lưu – khóa của bạn" : "saved – yours") : AI.keyScope[p] === "global" ? (vi ? "đang dùng khóa chung do Quản trị cài" : "using admin's shared key") : "";
+  const order = AI.cloudOrder();
+  const card = p => { const P = CLOUD[p]; return `<div class="card" data-prov="${p}">
+      <h3>${P.icon} ${esc(P.name)} ${P.free ? `<span class="badge b-ok">${vi ? "Miễn phí trong hạn mức" : "Free tier"}</span>` : `<span class="badge b-wait">${vi ? "Trả phí theo lượng dùng" : "Paid"}</span>`}${AI.keys[p] ? ` <span class="badge b-new">● ${vi ? "Đã kết nối" : "Connected"}</span>` : ""}</h3>
+      <p class="small muted">${esc(P.note[vi ? "vi" : "en"])}</p>
+      <div class="row">${P.oauth ? `<button class="btn gold" data-oauth="${p}">🔐 ${vi ? "Đăng nhập bằng tài khoản " + P.short : "Sign in with " + P.short}</button>` : ""}
+        <a class="btn" href="${P.keyUrl}" target="_blank" rel="noopener">🔑 ${vi ? "Đăng nhập & tạo khóa API" : "Sign in & create API key"} ↗</a></div>
+      <label class="f">${vi ? "Khóa API" : "API key"}</label>${pwField("k_" + p, AI.keys[p] ? "•••••••• (" + saved(p) + ")" : P.ph)}
+      <label class="f">${vi ? "Mô hình" : "Model"}</label>
+      <div class="row"><input class="inp grow" id="m_${p}" list="dl_${p}" value="${esc(c.models[p] || "")}" placeholder="${P.def || (vi ? "tự chọn model miễn phí" : "auto-pick free model")}"><button class="btn sm" data-list="${p}" title="${vi ? "Tải danh sách model của tài khoản" : "Load models"}">📋</button></div>
+      <datalist id="dl_${p}">${P.models.map(m => `<option value="${m}">`).join("")}</datalist>
+      <div class="row mt"><button class="btn" data-test="${p}">🔌 ${t("testConn")}</button>${AI.keyScope[p] === "own" || (admin && AI.keyScope[p] === "global") ? `<button class="btn sm danger" data-del="${p}">🗑 ${vi ? "Xóa khóa" : "Remove key"}</button>` : ""}</div>
+      <div class="small mt" id="r_${p}"></div></div>`; };
+  b.innerHTML = `<div class="msg info">${vi
+      ? "💡 <b>Dùng tài khoản AI đã đăng ký:</b> bấm “Đăng nhập & tạo khóa API” → đăng nhập tài khoản của bạn trên trang của hãng → tạo khóa → dán vào ô Khóa API. Riêng OpenRouter đăng nhập trực tiếp được. <br>⚠ Gói ChatGPT Plus / Gemini (ứng dụng) / Claude Pro chỉ dùng trên trang của hãng, <b>không cho ứng dụng khác dùng chung</b>. Muốn miễn phí: dùng <b>Gemini, Groq hoặc OpenRouter (model “:free”)</b>. Khi một nơi hết lượt miễn phí, ứng dụng tự chuyển sang nơi kế tiếp đã kết nối."
+      : "💡 Sign in on the provider's site, create an API key and paste it here (OpenRouter supports direct sign-in). Consumer subscriptions (ChatGPT Plus, Gemini app, Claude Pro) cannot be shared with other apps. Free options: Gemini, Groq, OpenRouter “:free” models. When one provider's free quota runs out, the app switches to the next connected one."}
+      ${admin ? "" : `<br>🔒 ${vi ? "Khóa bạn nhập chỉ dùng cho tài khoản của bạn trên trình duyệt này." : "Keys you enter are used only by your account in this browser."}`}</div>
+    ${order.length ? `<p class="small">${vi ? "Thứ tự sử dụng hiện tại" : "Current order"}: <b>${order.map(p => CLOUD[p].short).join(" → ")}</b></p>` : ""}
+    <div class="grid mt" style="grid-template-columns:repeat(auto-fill,minmax(340px,1fr))">
+    ${admin ? `<div class="card"><h3>🧠 ${t("aiMode")}</h3>
       ${[["auto", t("modeAuto")], ["online", t("modeOnline")], ["offline", t("modeOffline")], ["sim", t("modeSim")]].map(([v, l]) => `<label class="row" style="margin:6px 0"><input type="radio" name="aimode" value="${v}" ${c.mode === v ? "checked" : ""}> ${l}</label>`).join("")}
+      <label class="f">${vi ? "Nhà cung cấp trực tuyến ưu tiên" : "Preferred online provider"}</label>
+      <select class="inp" id="ai_cloud">${CLOUD_IDS.map(p => `<option value="${p}" ${c.cloud === p ? "selected" : ""}>${CLOUD[p].icon} ${esc(CLOUD[p].name)}</option>`).join("")}</select>
+      <label class="row" style="margin:8px 0"><input type="checkbox" id="ai_fb" ${c.fallback !== false ? "checked" : ""}> ${vi ? "Hết lượt / lỗi → tự chuyển nhà cung cấp khác đã kết nối" : "On quota/error, switch to another connected provider"}</label>
       <label class="f">${t("tokenLimit")}</label><input class="inp" type="number" id="ai_lim" value="${c.tokenLimit}">
-      <p class="small muted">${LANG === "vi" ? "Tự động: có mạng và nội dung không nhạy cảm → Claude; mất mạng hoặc có dữ liệu định danh người bệnh → AI cục bộ." : "Auto: online & non-sensitive → Claude; offline or patient identifiers → local AI."}</p></div>
-    <div class="card"><h3>☁️ Claude (${t("online")})</h3>
-      <label class="f">${t("claudeKey")}</label>${pwField("ai_key", AI.key ? "•••••••• (" + (LANG === "vi" ? "đã lưu" : "saved") + ")" : "sk-ant-…")}
-      <p class="small muted">🔒 ${t("keyHint")}</p>
-      <label class="f">${t("claudeModel")}</label><input class="inp" id="ai_model" list="cmodels" value="${esc(c.claudeModel)}">
-      <datalist id="cmodels"><option value="claude-sonnet-5-5"><option value="claude-opus-5-5"><option value="claude-fable-5-2"><option value="claude-haiku-5-5"></datalist>
-      <div class="row mt"><button class="btn" id="ai_tc">🔌 ${t("testConn")}</button><span id="ai_tcr" class="small"></span></div></div>
-    <div class="card"><h3>💻 ${t("modeOffline")}</h3>
+      <p class="small muted">${vi ? "Tự động: có mạng và nội dung không nhạy cảm → AI trực tuyến; mất mạng hoặc có dữ liệu định danh người bệnh → AI cục bộ." : "Auto: online & non-sensitive → online AI; offline or patient identifiers → local AI."}</p></div>` : ""}
+    ${CLOUD_IDS.map(card).join("")}
+    ${admin ? `<div class="card"><h3>💻 ${t("modeOffline")}</h3>
       <label class="f">${t("ollamaUrl")}</label><input class="inp" id="ai_ourl" value="${esc(c.ollamaUrl)}">
       <label class="f">${t("ollamaModel")}</label>${ol.ok && ol.models.length ? `<select class="inp" id="ai_omodel">${ol.models.map(m => `<option ${m === c.ollamaModel ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>` : `<input class="inp" id="ai_omodel" value="${esc(c.ollamaModel)}">`}
       <div class="mt small">${ol.ok ? `<span style="color:var(--green)">● ${t("connOk")}</span> — ${ol.models.length} model` : `<span style="color:var(--amber)">● ${t("connFail")}</span>`}</div>
-      <p class="small muted">${t("ollamaHint")}<br>RAM: ${navigator.deviceMemory ? "≥ " + navigator.deviceMemory + " GB" : "?"} · CPU: ${navigator.hardwareConcurrency || "?"} ${LANG === "vi" ? "luồng" : "threads"}</p>
-      <div class="row"><button class="btn" id="ai_to">🔌 ${t("testConn")}</button><span id="ai_tor" class="small"></span></div></div>
-  </div><div class="row mt"><button class="btn primary" id="ai_save">💾 ${t("save")}</button></div>`;
+      <p class="small muted">${t("ollamaHint")}<br>RAM: ${navigator.deviceMemory ? "≥ " + navigator.deviceMemory + " GB" : "?"} · CPU: ${navigator.hardwareConcurrency || "?"} ${vi ? "luồng" : "threads"}</p>
+      <div class="row"><button class="btn" id="ai_to">🔌 ${t("testConn")}</button><span id="ai_tor" class="small"></span></div></div>` : ""}
+  </div><p class="small muted mt">🔒 ${t("keyHint")}</p><div class="row mt"><button class="btn primary" id="ai_save">💾 ${t("save")}</button></div>`;
+
   const collect = async () => {
-    c.mode = $("input[name=aimode]:checked").value; c.tokenLimit = +$("#ai_lim").value || 0;
-    c.claudeModel = $("#ai_model").value.trim() || "claude-sonnet-5-5"; c.ollamaUrl = $("#ai_ourl").value.trim(); c.ollamaModel = $("#ai_omodel").value.trim();
-    const k = $("#ai_key").value.trim(); if (k) { await AI.setKey(k); $("#ai_key").value = ""; toast(t("keySaved"), "ok"); }
-    await AI.save(); await audit("ai_config", c.mode + " / " + c.claudeModel + " / " + c.ollamaModel);
+    if (admin) {
+      c.mode = $("input[name=aimode]:checked").value; c.tokenLimit = +$("#ai_lim").value || 0;
+      c.cloud = $("#ai_cloud").value; c.fallback = $("#ai_fb").checked;
+      c.ollamaUrl = $("#ai_ourl").value.trim(); c.ollamaModel = $("#ai_omodel").value.trim();
+    }
+    for (const p of CLOUD_IDS) {
+      c.models[p] = $("#m_" + p).value.trim();
+      const k = $("#k_" + p).value.trim();
+      if (k) { await AI.setKey(p, k); $("#k_" + p).value = ""; toast(CLOUD[p].short + ": " + t("keySaved"), "ok"); await audit("ai_key_set", p + (AI.user ? " (" + AI.user + ")" : "")); }
+    }
+    await AI.save(); await audit("ai_config", c.mode + " / " + c.cloud + " / " + c.ollamaModel);
     updateStatus();
   };
-  $("#ai_save").onclick = async () => { await collect(); toast(t("saved"), "ok"); };
-  $("#ai_tc").onclick = async () => { await collect(); $("#ai_tcr").textContent = "…"; try { const r = await AI.testClaude(); $("#ai_tcr").innerHTML = `<span style="color:var(--green)">✔ ${t("connOk")}: ${esc(r.slice(0, 40))}</span>`; } catch (e) { $("#ai_tcr").innerHTML = `<span style="color:var(--red)">✖ ${esc(e.message)}</span>`; } };
-  $("#ai_to").onclick = async () => {
+  $("#ai_save").onclick = async () => { await collect(); toast(t("saved"), "ok"); setAI(b); };
+  const res = (p, ok, txt) => $("#r_" + p).innerHTML = `<span style="color:var(--${ok ? "green" : "red"})">${ok ? "✔" : "✖"} ${esc(txt)}</span>`;
+  $$("[data-test]", b).forEach(x => x.onclick = async () => {
+    const p = x.dataset.test; await collect();
+    if (!AI.keys[p]) return res(p, false, vi ? "Chưa có khóa." : "No key.");
+    $("#r_" + p).textContent = "…";
+    try { res(p, true, (await AI.testCloud(p)).slice(0, 90)); } catch (e) { res(p, false, e.message); }
+  });
+  $$("[data-list]", b).forEach(x => x.onclick = async () => {
+    const p = x.dataset.list;
+    const k = $("#k_" + p).value.trim(); if (k) await collect();
+    if (!AI.keys[p] && p !== "openrouter") return res(p, false, vi ? "Nhập khóa trước." : "Enter a key first.");
+    $("#r_" + p).textContent = "…";
+    try {
+      const ms = await AI.listModels(p);
+      $("#dl_" + p).innerHTML = ms.map(m => `<option value="${esc(m)}">`).join("");
+      if (!$("#m_" + p).value && ms[0]) $("#m_" + p).value = ms[0];
+      res(p, true, `${ms.length} model${p === "openrouter" ? (vi ? " miễn phí" : " free") : ""} — ${vi ? "bấm vào ô Mô hình để chọn" : "click the Model box to choose"}`);
+    } catch (e) { res(p, false, e.message); }
+  });
+  $$("[data-del]", b).forEach(x => x.onclick = async () => {
+    const p = x.dataset.del;
+    if (!(await confirmDlg((vi ? "Xóa khóa " : "Remove key ") + CLOUD[p].short + "?"))) return;
+    await AI.setKey(p, ""); await audit("ai_key_del", p); updateStatus(); setAI(b);
+  });
+  $$("[data-oauth]", b).forEach(x => x.onclick = async () => {
+    const p = x.dataset.oauth; $("#r_" + p).textContent = vi ? "Đang chờ đăng nhập trong cửa sổ mới…" : "Waiting for sign-in…";
+    try { await AI.loginOpenRouter(); await audit("ai_oauth", p); toast(vi ? "Đã đăng nhập OpenRouter." : "Signed in to OpenRouter.", "ok"); updateStatus(); setAI(b); }
+    catch (e) { res(p, false, e.message); }
+  });
+  if (admin) $("#ai_to").onclick = async () => {
     await collect(); $("#ai_tor").textContent = "…";
     const r = await AI.checkOllama();
-    if (!r.ok) { $("#ai_tor").innerHTML = `<span style="color:var(--red)">✖ ${t("connFail")} — ${LANG === "vi" ? "Hãy chạy Ollama. Nếu dùng bản web, đặt biến môi trường OLLAMA_ORIGINS=" + location.origin + " rồi khởi động lại Ollama (xem Hướng dẫn mục 4)." : "Start Ollama; for the web version set OLLAMA_ORIGINS=" + location.origin + " and restart Ollama."}</span>`; return; }
+    if (!r.ok) { $("#ai_tor").innerHTML = `<span style="color:var(--red)">✖ ${t("connFail")} — ${vi ? "Hãy chạy Ollama. Nếu dùng bản web, đặt biến môi trường OLLAMA_ORIGINS=" + location.origin + " rồi khởi động lại Ollama (xem Hướng dẫn mục 4)." : "Start Ollama; for the web version set OLLAMA_ORIGINS=" + location.origin + " and restart Ollama."}</span>`; return; }
     try { const x = await AI.ollama("Trả lời ngắn.", "Chào bạn, trả lời: OK", 20); $("#ai_tor").innerHTML = `<span style="color:var(--green)">✔ ${esc(x.text.slice(0, 40))}</span>`; } catch (e) { $("#ai_tor").innerHTML = `<span style="color:var(--red)">✖ ${esc(e.message)}</span>`; }
     updateStatus();
   };
@@ -1345,7 +1410,7 @@ function setStaff(b) {
       <label class="f">${t("agentJobs")}</label><input class="inp" data-f="jobs" value="${esc(a.jobs)}" ${edit ? "" : "disabled"}>
       <label class="f">${t("agentPrompt")}</label><textarea class="inp" data-f="prompt" ${edit ? "" : "disabled"}>${esc(a.prompt)}</textarea>
       <label class="f">🧠 ${LANG === "vi" ? "Skill luôn dùng (giữ Ctrl để chọn nhiều)" : "Always-on skills"}</label><select class="inp" data-f="skills" multiple size="4" ${edit ? "" : "disabled"}>${Skills.list.map(s => `<option value="${esc(s.id)}" ${(a.skills || []).includes(s.id) ? "selected" : ""}>${esc(s.name)}${s.tool ? " (cần công cụ)" : ""}</option>`).join("")}</select>
-      <div class="row"><div class="grow"><label class="f">${t("agentModel")}</label><select class="inp" data-f="model" ${edit ? "" : "disabled"}>${[["auto", t("auto")], ["claude", "Claude"], ["local", t("offline") + " (Ollama)"]].map(([v, l]) => `<option value="${v}" ${a.model === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      <div class="row"><div class="grow"><label class="f">${t("agentModel")}</label><select class="inp" data-f="model" ${edit ? "" : "disabled"}>${[["auto", t("auto")], ...CLOUD_IDS.map(p => [p, CLOUD[p].icon + " " + CLOUD[p].short]), ["local", t("offline") + " (Ollama)"]].map(([v, l]) => `<option value="${v}" ${a.model === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       ${!a.builtin ? `<div class="grow"><label class="f">${LANG === "vi" ? "Khu vực văn phòng" : "Office zone"}</label><select class="inp" data-f="zone" ${edit ? "" : "disabled"}>${Office.zones.map(z => `<option value="${z.id}" ${a.zone === z.id ? "selected" : ""}>${esc(LANG === "vi" ? z.vi : z.en)}</option>`).join("")}</select></div>` : ""}
       <label class="row" style="margin-top:28px"><input type="checkbox" data-f="enabled" ${a.enabled ? "checked" : ""} ${edit && !["director", "qa"].includes(a.id) ? "" : "disabled"}> ${t("enabled")}</label>
       ${edit && !a.builtin ? `<button class="btn sm danger" data-del="${i}" style="margin-top:28px">🗑</button>` : ""}</div></div>`).join("")}</div>

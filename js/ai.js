@@ -48,16 +48,54 @@ Bạn là ${a.name}, ${a.title} của ${a.dept} thuộc Trung tâm Điều hành
 ## PHẦN RIÊNG CỦA ${a.dept.toUpperCase()}
 ${a.prompt}`;
 
+/* NHÀ CUNG CẤP AI TRỰC TUYẾN
+   Gói trả phí dùng trên web của hãng (ChatGPT Plus, Gemini app, Claude Pro) KHÔNG cho ứng dụng khác dùng chung.
+   Ứng dụng dùng KHÓA API của chính tài khoản người dùng (đăng nhập trang của hãng để tạo khóa),
+   hoặc đăng nhập trực tiếp bằng tài khoản OpenRouter (OAuth PKCE). Gemini, Groq, OpenRouter (model ":free") có hạn mức miễn phí. */
+const CLOUD = {
+  gemini: { name: "Google Gemini", short: "Gemini", icon: "✨", free: true, keyUrl: "https://aistudio.google.com/apikey", ph: "AIza…", def: "gemini-2.5-flash", models: ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"],
+    note: { vi: "Miễn phí trong hạn mức của Google AI Studio (giới hạn số lượt/phút và /ngày theo từng model). Đăng nhập tài khoản Google → Create API key.", en: "Free within Google AI Studio limits. Sign in with Google → Create API key." } },
+  groq: { name: "Groq (Llama, Qwen…)", short: "Groq", icon: "⚡", free: true, keyUrl: "https://console.groq.com/keys", ph: "gsk_…", def: "llama-3.3-70b-versatile", base: "https://api.groq.com/openai/v1", models: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"],
+    note: { vi: "Miễn phí trong hạn mức (rất nhanh). Đăng nhập GroqCloud → Create API Key.", en: "Free tier, very fast. Sign in to GroqCloud → Create API Key." } },
+  openrouter: { name: "OpenRouter (nhiều model)", short: "OpenRouter", icon: "🔀", free: true, oauth: true, keyUrl: "https://openrouter.ai/settings/keys", ph: "sk-or-…", def: "", base: "https://openrouter.ai/api/v1", models: [],
+    note: { vi: "Một tài khoản dùng được nhiều model (DeepSeek, Llama, Gemini, Qwen…). Model có đuôi “:free” là miễn phí trong hạn mức/ngày. Có thể đăng nhập trực tiếp bằng tài khoản, không cần chép khóa.", en: "One account, many models. Models ending in “:free” are free within daily limits. Supports direct account sign-in." } },
+  openai: { name: "OpenAI (ChatGPT)", short: "ChatGPT", icon: "🟢", free: false, keyUrl: "https://platform.openai.com/api-keys", ph: "sk-…", def: "gpt-4o-mini", base: "https://api.openai.com/v1", models: ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"],
+    note: { vi: "API tính phí theo lượng dùng (tách biệt với gói ChatGPT Plus). Đăng nhập platform.openai.com → API keys.", en: "Pay-as-you-go API (separate from ChatGPT Plus). Sign in to platform.openai.com → API keys." } },
+  claude: { name: "Anthropic Claude", short: "Claude", icon: "☁️", free: false, keyUrl: "https://console.anthropic.com/settings/keys", ph: "sk-ant-…", def: "claude-sonnet-5-5", models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"],
+    note: { vi: "API tính phí theo lượng dùng (tách biệt với gói Claude Pro). Đăng nhập console.anthropic.com → API keys.", en: "Pay-as-you-go API (separate from Claude Pro). Sign in to console.anthropic.com → API keys." } },
+};
+const CLOUD_IDS = Object.keys(CLOUD);
+
 const AI = {
-  cfg: { mode: "auto", claudeModel: "claude-sonnet-5-5", ollamaUrl: "http://localhost:11434", ollamaModel: "qwen2.5:3b", tokenLimit: 2000000 },
-  key: "",
+  cfg: { mode: "auto", cloud: "gemini", fallback: true, models: Object.fromEntries(CLOUD_IDS.map(p => [p, CLOUD[p].def])), ollamaUrl: "http://localhost:11434", ollamaModel: "qwen2.5:3b", tokenLimit: 2000000 },
+  keys: {}, keyScope: {}, user: "",
   ollamaOk: null,
-  async load() {
-    this.cfg = { ...this.cfg, ...(await DB.kget("aiCfg", {})) };
-    this.key = await Sec.decrypt(await DB.kget("claudeKey"));
+  get key() { return this.keys.claude || ""; },
+  keyName(p, user) { return (p === "claude" ? "claudeKey" : "aiKey_" + p) + (user ? "@" + user : ""); },
+  // user: tên đăng nhập — khóa riêng của người dùng được ưu tiên, nếu không có thì dùng khóa chung do Quản trị cài
+  async load(user) {
+    const s = await DB.kget("aiCfg", {});
+    this.cfg = { ...this.cfg, ...s, models: { ...this.cfg.models, ...(s.models || {}) } };
+    if (s.claudeModel && !(s.models || {}).claude) this.cfg.models.claude = s.claudeModel;
+    if (!s.cloud && (await DB.kget("claudeKey"))) this.cfg.cloud = "claude"; // giữ thói quen cũ
+    this.user = user && user !== OWNER_USER ? user : "";
+    for (const p of CLOUD_IDS) {
+      const own = this.user ? await Sec.decrypt(await DB.kget(this.keyName(p, this.user))) : "";
+      const glob = await Sec.decrypt(await DB.kget(this.keyName(p)));
+      this.keys[p] = own || glob || ""; this.keyScope[p] = own ? "own" : glob ? "global" : "";
+    }
   },
   async save() { await DB.kset("aiCfg", this.cfg); },
-  async setKey(k) { this.key = k.trim(); await DB.kset("claudeKey", k.trim() ? await Sec.encrypt(k.trim()) : null); },
+  async setKey(p, k) {
+    k = (k || "").trim();
+    await DB.kset(this.keyName(p, this.user), k ? await Sec.encrypt(k) : null);
+    await this.load(this.user || undefined);
+  },
+  hasCloud() { return CLOUD_IDS.some(p => this.keys[p]); },
+  cloudOrder(pref) {
+    const o = [...new Set([pref, this.cfg.cloud, ...CLOUD_IDS])].filter(p => p && CLOUD[p] && this.keys[p]);
+    return this.cfg.fallback === false ? o.slice(0, 1) : o;
+  },
   online: () => navigator.onLine,
 
   async usage() { const m = new Date().toISOString().slice(0, 7); const u = await DB.kget("usage", {}); return u[m] || { in: 0, out: 0, calls: 0 }; },
@@ -67,21 +105,133 @@ const AI = {
     await DB.kset("usage", u);
   },
 
-  // ---- Claude ----
-  async claude(system, user, maxTokens = 4096, signal) {
-    if (!this.key) throw new Error(LANG === "vi" ? "Chưa nhập khóa API Claude." : "Claude API key missing.");
+  // ---- AI trực tuyến: thử nhà cung cấp chính, hết lượt miễn phí / lỗi thì tự chuyển nhà cung cấp kế tiếp ----
+  async cloud(system, user, maxTokens = 4096, signal, pref) {
+    const vi = LANG === "vi";
+    const order = this.cloudOrder(pref);
+    if (!order.length) throw new Error(vi ? "Chưa đăng nhập / nhập khóa nhà cung cấp AI trực tuyến nào (Cài đặt → AI)." : "No online AI provider configured.");
     const u = await this.usage();
-    if (this.cfg.tokenLimit && u.in + u.out > this.cfg.tokenLimit) throw new Error(LANG === "vi" ? "Đã vượt giới hạn token tháng này." : "Monthly token limit reached.");
-    const r = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST", signal,
-      headers: { "x-api-key": this.key, "anthropic-version": "2023-06-01", "content-type": "application/json", "anthropic-dangerous-direct-browser-access": "true" },
-      body: JSON.stringify({ model: this.cfg.claudeModel, max_tokens: maxTokens, system, messages: [{ role: "user", content: user }] }),
-    });
+    if (this.cfg.tokenLimit && u.in + u.out > this.cfg.tokenLimit) throw new Error(vi ? "Đã vượt giới hạn token tháng này." : "Monthly token limit reached.");
+    let last;
+    for (let i = 0; i < order.length; i++) {
+      try {
+        const r = await this.callP(order[i], system, user, maxTokens, signal);
+        await this.addUsage(r.tin, r.tout);
+        return r;
+      } catch (e) {
+        if (e.name === "AbortError") throw e;
+        last = e;
+        if (i < order.length - 1 && typeof toast === "function") toast(`${e.message.slice(0, 160)} → ${vi ? "chuyển sang" : "switching to"} ${CLOUD[order[i + 1]].short}`, "warn", 7000);
+      }
+    }
+    throw last;
+  },
+  async claude(system, user, maxTokens, signal) { return this.cloud(system, user, maxTokens, signal, "claude"); },
+  model(p) { return (this.cfg.models[p] || CLOUD[p].def || "").trim(); },
+  apiErr(p, status, msg) {
+    const vi = LANG === "vi";
+    const hint = status === 429 ? (vi ? " (hết lượt miễn phí hoặc vượt giới hạn tốc độ — thử lại sau)" : " (free quota / rate limit reached)")
+      : status === 401 || status === 403 || (status === 400 && /api.?key/i.test(msg)) ? (vi ? " (khóa sai, hết hạn hoặc chưa được cấp quyền)" : " (invalid key)")
+      : status === 402 ? (vi ? " (tài khoản hết tín dụng — chọn model miễn phí)" : " (no credits — choose a free model)") : "";
+    const e = new Error(`${CLOUD[p].short} ${status}: ${String(msg || "").slice(0, 200)}${hint}`); e.status = status; return e;
+  },
+  async callP(p, system, user, maxTokens = 4096, signal) {
+    try { return await this.callP0(p, system, user, maxTokens, signal); }
+    catch (e) {
+      if (e.name === "AbortError" || e.status !== undefined) throw e;
+      // lỗi mạng / CORS: trình duyệt không cho đọc phản hồi
+      throw this.apiErr(p, 0, LANG === "vi" ? "không kết nối được (mất mạng, khóa sai, hoặc nhà cung cấp chặn truy cập trực tiếp từ trình duyệt" + (p === "openai" ? " — có thể dùng model GPT qua OpenRouter" : "") + ")" : "connection failed (offline, invalid key, or browser access blocked)");
+    }
+  },
+  async callP0(p, system, user, maxTokens = 4096, signal) {
+    const key = this.keys[p];
+    let model = this.model(p);
+    if (p === "openrouter" && !model) { model = (await this.listModels("openrouter"))[0] || "openrouter/auto"; this.cfg.models.openrouter = model; await this.save(); }
+    if (p === "claude") {
+      const r = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST", signal,
+        headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json", "anthropic-dangerous-direct-browser-access": "true" },
+        body: JSON.stringify({ model, max_tokens: maxTokens, system, messages: [{ role: "user", content: user }] }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw this.apiErr(p, r.status, j.error && j.error.message || r.statusText);
+      return { text: (j.content || []).filter(b => b.type === "text").map(b => b.text).join("\n"), model: "Claude · " + model, tin: j.usage?.input_tokens || 0, tout: j.usage?.output_tokens || 0 };
+    }
+    if (p === "gemini") {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: "POST", signal, headers: { "x-goog-api-key": key, "content-type": "application/json" },
+        // model "thinking" tính cả token suy nghĩ vào giới hạn đầu ra → để rộng
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: user }] }], generationConfig: { temperature: 0.4, maxOutputTokens: Math.max(maxTokens * 2, 8192) } }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw this.apiErr(p, r.status, j.error && j.error.message || r.statusText);
+      const c = (j.candidates || [])[0] || {};
+      const text = ((c.content || {}).parts || []).filter(x => x.text && !x.thought).map(x => x.text).join("");
+      if (!text) throw this.apiErr(p, 200, (j.promptFeedback && j.promptFeedback.blockReason) || c.finishReason || "empty");
+      return { text, model: "Gemini · " + model, tin: j.usageMetadata?.promptTokenCount || 0, tout: j.usageMetadata?.candidatesTokenCount || 0 };
+    }
+    // OpenAI / Groq / OpenRouter: cùng chuẩn chat/completions
+    const body = { model, messages: [{ role: "system", content: system }, { role: "user", content: user }] };
+    if (p === "openai") body.max_completion_tokens = Math.max(maxTokens * 2, 4096); else { body.max_tokens = maxTokens; body.temperature = 0.4; }
+    const headers = { authorization: "Bearer " + key, "content-type": "application/json" };
+    if (p === "openrouter") { headers["HTTP-Referer"] = location.origin; headers["X-Title"] = "Trung tam Dieu hanh Cong viec Thong minh"; }
+    const r = await fetch(CLOUD[p].base + "/chat/completions", { method: "POST", signal, headers, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error("Claude " + r.status + ": " + (j.error && j.error.message || r.statusText));
-    const text = (j.content || []).filter(b => b.type === "text").map(b => b.text).join("\n");
-    await this.addUsage(j.usage?.input_tokens, j.usage?.output_tokens);
-    return { text, model: "Claude · " + this.cfg.claudeModel, tin: j.usage?.input_tokens || 0, tout: j.usage?.output_tokens || 0 };
+    if (!r.ok || j.error) throw this.apiErr(p, r.ok ? (j.error.code || 500) : r.status, j.error && (j.error.message || j.error) || r.statusText);
+    const text = ((j.choices || [])[0] || {}).message?.content || "";
+    if (!text) throw this.apiErr(p, 200, "empty");
+    return { text, model: CLOUD[p].short + " · " + (j.model || model), tin: j.usage?.prompt_tokens || 0, tout: j.usage?.completion_tokens || 0 };
+  },
+  // Danh sách model của tài khoản (OpenRouter: chỉ model miễn phí)
+  async listModels(p) {
+    const key = this.keys[p];
+    if (p === "gemini") {
+      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", { headers: { "x-goog-api-key": key } });
+      const j = await r.json(); if (!r.ok) throw this.apiErr(p, r.status, j.error && j.error.message);
+      return (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes("generateContent") && /gemini/.test(m.name) && !/embedding|image|tts|audio|live/.test(m.name)).map(m => m.name.replace(/^models\//, ""));
+    }
+    if (p === "claude") {
+      const r = await fetch("https://api.anthropic.com/v1/models?limit=100", { headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" } });
+      const j = await r.json(); if (!r.ok) throw this.apiErr(p, r.status, j.error && j.error.message);
+      return (j.data || []).map(m => m.id);
+    }
+    const r = await fetch(CLOUD[p].base + "/models", p === "openrouter" ? {} : { headers: { authorization: "Bearer " + key } });
+    const j = await r.json(); if (!r.ok) throw this.apiErr(p, r.status, j.error && j.error.message);
+    let d = j.data || [];
+    if (p === "openrouter") {
+      // chỉ model văn bản miễn phí; ưu tiên các dòng model mạnh, ngữ cảnh dài
+      const good = /deepseek|llama-3\.3|llama-4|qwen|gemini|gemma|gpt-oss|mistral|kimi|glm|nemotron/;
+      d = d.filter(m => m.pricing && +m.pricing.prompt === 0 && +m.pricing.completion === 0 && !/toolcall|guard|embed/.test(m.id)
+        && (!m.architecture || ((m.architecture.output_modalities || ["text"]).join() === "text" && (m.architecture.input_modalities || ["text"]).includes("text"))))
+        .sort((a, b) => (good.test(b.id) - good.test(a.id)) || ((b.context_length || 0) - (a.context_length || 0)));
+    }
+    if (p === "openai") d = d.filter(m => /^(gpt|o\d|chatgpt)/.test(m.id) && !/audio|realtime|tts|transcribe|image|search|embedding|instruct/.test(m.id));
+    if (p === "groq") d = d.filter(m => !/whisper|tts|guard|playai/.test(m.id));
+    return d.map(m => m.id);
+  },
+  // Đăng nhập bằng tài khoản OpenRouter (OAuth PKCE) — không cần chép khóa
+  async loginOpenRouter() {
+    const v = b64u.enc(crypto.getRandomValues(new Uint8Array(32)));
+    const ch = b64u.enc(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)));
+    const cb = location.origin + location.pathname.replace(/index\.html$/, "") + "?orcb=1";
+    const url = `https://openrouter.ai/auth?callback_url=${encodeURIComponent(cb)}&code_challenge=${ch}&code_challenge_method=S256`;
+    return new Promise((res, rej) => {
+      const bc = new BroadcastChannel("ttdh-or");
+      const w = window.open(url, "or_login", "width=560,height=760");
+      if (!w) { bc.close(); return rej(new Error(LANG === "vi" ? "Trình duyệt chặn cửa sổ bật lên — hãy cho phép rồi thử lại." : "Popup blocked.")); }
+      const timer = setTimeout(() => { bc.close(); rej(new Error("timeout")); }, 10 * 60000);
+      bc.onmessage = async ev => {
+        if (!ev.data || !ev.data.code) return;
+        clearTimeout(timer); bc.close();
+        try {
+          const r = await fetch("https://openrouter.ai/api/v1/auth/keys", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: ev.data.code, code_verifier: v, code_challenge_method: "S256" }) });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok || !j.key) throw this.apiErr("openrouter", r.status, j.error && j.error.message || "no key");
+          await this.setKey("openrouter", j.key);
+          res(true);
+        } catch (e) { rej(e); }
+      };
+    });
   },
   // ---- Ollama (CPU) ----
   async ollama(system, user, maxTokens = 3000, signal) {
@@ -103,39 +253,39 @@ const AI = {
       return { ok: true, models: (j.models || []).map(m => m.name) };
     } catch (e) { this.ollamaOk = false; return { ok: false, err: e.message }; }
   },
-  async testClaude() {
-    const r = await this.claude("Trả lời ngắn gọn.", "Chào bạn, hãy trả lời: OK", 20);
-    return r.text;
+  async testCloud(p) {
+    const r = await this.callP(p, "Trả lời ngắn gọn.", "Chào bạn, hãy trả lời đúng một từ: OK", 30);
+    return r.model + " → " + r.text;
   },
 
   // ---- Bộ định tuyến: chọn nhà cung cấp ----
-  // trả về "claude" | "local" | "sim"
+  // trả về "cloud" | "local" | "sim"
   route(agent, { pii = false, force } = {}) {
     if (force) return force;
     const m = this.cfg.mode;
     if (m === "sim") return "sim";
     const pref = agent && agent.model && agent.model !== "auto" ? agent.model : null;
-    const canC = !!this.key && this.online();
+    const canC = this.hasCloud() && this.online();
     if (m === "offline") return this.ollamaOk === false ? "sim" : "local";
-    if (m === "online") return canC ? "claude" : (this.ollamaOk ? "local" : "sim");
-    // Tự động: có mạng + không nhạy cảm → Claude; mất mạng hoặc có dữ liệu định danh → cục bộ
+    if (m === "online") return canC ? "cloud" : (this.ollamaOk ? "local" : "sim");
+    // Tự động: có mạng + không nhạy cảm → AI trực tuyến; mất mạng hoặc có dữ liệu định danh → cục bộ
     if (pref === "local" && this.ollamaOk) return "local";
     if (pii && this.ollamaOk) return "local";
-    if (canC) return "claude";
+    if (canC) return "cloud";
     if (this.ollamaOk) return "local";
     return "sim";
   },
-  async call(provider, system, user, maxTokens, signal) {
-    if (provider === "claude") return this.claude(system, user, maxTokens, signal);
+  async call(provider, system, user, maxTokens, signal, agent) {
+    if (provider === "cloud" || provider === "claude") return this.cloud(system, user, maxTokens, signal, agent && CLOUD[agent.model] ? agent.model : null);
     if (provider === "local") return this.ollama(system, user, maxTokens, signal);
     return null; // mô phỏng do bộ điều phối tự xử lý
   },
   statusKind() {
     const m = this.cfg.mode;
     if (m === "sim") return "sim";
-    if (m === "online") return this.online() && this.key ? "on" : "off";
+    if (m === "online") return this.online() && this.hasCloud() ? "on" : "off";
     if (m === "offline") return "off";
-    return this.online() && this.key ? "on" : (this.ollamaOk ? "off" : "sim");
+    return this.online() && this.hasCloud() ? "on" : (this.ollamaOk ? "off" : "sim");
   },
 };
 

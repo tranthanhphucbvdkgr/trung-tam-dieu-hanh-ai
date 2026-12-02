@@ -78,9 +78,23 @@ Sửa dự án: nút ✏️ ở thẻ dự án, trang dự án, hoặc cạnh ô
 ## 4. Kết nối AI (Cài đặt → AI)
 | Chế độ | Cách dùng |
 |---|---|
-| **Trực tuyến – Claude** | Nhập khóa API Claude (lấy tại console.anthropic.com). Khóa được mã hóa và lưu trên máy. |
+| **Trực tuyến** | Gemini, Groq, OpenRouter, ChatGPT (OpenAI) hoặc Claude. Kết nối một hoặc nhiều nơi (xem bảng dưới). Khóa được mã hóa và lưu trên máy. |
 | **Ngoại tuyến – AI cục bộ** | Cài Ollama (ollama.com), chạy lệnh `ollama pull qwen2.5:3b` (máy ≥ 16 GB RAM có thể dùng `qwen2.5:7b`). Không cần Internet. |
-| **Tự động** (mặc định) | Có mạng và nội dung không nhạy cảm thì dùng Claude. Mất mạng hoặc có thông tin định danh người bệnh thì dùng AI cục bộ. |
+| **Tự động** (mặc định) | Có mạng và nội dung không nhạy cảm thì dùng AI trực tuyến. Mất mạng hoặc có thông tin định danh người bệnh thì dùng AI cục bộ. |
+
+**Kết nối AI trực tuyến bằng tài khoản đã đăng ký:** trong thẻ của từng nhà cung cấp, bấm **🔑 Đăng nhập & tạo khóa API**, đăng nhập tài khoản trên trang của hãng, tạo khóa rồi dán vào ô **Khóa API** và bấm **Lưu**. Bấm **📋** để tải danh sách model của tài khoản, **🔌 Kiểm tra kết nối** để thử.
+
+| Nhà cung cấp | Chi phí | Lấy khóa |
+|---|---|---|
+| ✨ Google Gemini | Miễn phí trong hạn mức (giới hạn lượt/phút, /ngày) | aistudio.google.com/apikey (tài khoản Google) |
+| ⚡ Groq (Llama, Qwen…) | Miễn phí trong hạn mức, rất nhanh | console.groq.com/keys |
+| 🔀 OpenRouter | Model có đuôi `:free` miễn phí trong hạn mức/ngày | Bấm **🔐 Đăng nhập bằng tài khoản OpenRouter**, không cần chép khóa |
+| 🟢 OpenAI (ChatGPT) | Trả phí theo lượng dùng | platform.openai.com/api-keys |
+| ☁️ Anthropic Claude | Trả phí theo lượng dùng | console.anthropic.com/settings/keys |
+
+- Gói **ChatGPT Plus, Gemini (ứng dụng), Claude Pro** chỉ dùng trên trang của hãng, không cho ứng dụng khác dùng chung. Ứng dụng cần khóa API.
+- Khi một nơi hết lượt miễn phí hoặc báo lỗi, ứng dụng **tự chuyển sang nơi kế tiếp** đã kết nối (Quản trị bật/tắt và chọn nơi ưu tiên). Có thể chọn nhà cung cấp riêng cho từng phòng ở **Nhân sự AI**.
+- Người dùng thường cũng mở được thẻ AI để nhập khóa của riêng mình. Khóa đó chỉ dùng cho tài khoản của họ trên trình duyệt đó. Nếu họ chưa nhập, ứng dụng dùng khóa chung do Quản trị cài.
 | **Mô phỏng** | Chưa có AI: văn phòng vẫn chạy đủ quy trình với nội dung khung mẫu để chạy thử. |
 
 **Dùng AI cục bộ trên bản web:** mỗi máy cần cho phép trang web gọi Ollama. Mở PowerShell, chạy lệnh dưới đây, rồi thoát Ollama (biểu tượng ở khay hệ thống → Quit) và mở lại:
@@ -92,11 +106,11 @@ Bản chạy bằng `MO UNG DUNG.bat` không cần bước này.
 ## 5. Bảo mật
 - Mật khẩu chỉ lưu dạng băm (PBKDF2-SHA256, 210.000 vòng).
 - Đăng nhập sai 5 lần thì tài khoản bị khóa 5 phút. Tự đăng xuất sau 30 phút không thao tác (chỉnh được).
-- Trước khi gửi lên Claude, ứng dụng quét thông tin định danh (CCCD, BHYT, số điện thoại, họ tên, địa chỉ người bệnh) và đề nghị ẩn danh hóa hoặc xử lý ngoại tuyến.
+- Trước khi gửi lên AI trực tuyến, ứng dụng quét thông tin định danh (CCCD, BHYT, số điện thoại, họ tên, địa chỉ người bệnh) và đề nghị ẩn danh hóa hoặc xử lý ngoại tuyến.
 - Nhật ký ghi lại đăng nhập, tạo/xóa dự án, phê duyệt, xuất tệp, thay đổi tài khoản.
 - Sao lưu tự động mỗi ngày (giữ 7 bản). Cài đặt → Sao lưu để tải về hoặc khôi phục.
 
 ## 6. Lưu ý
 - Ứng dụng là công cụ hỗ trợ, không thay thế quyết định chuyên môn y tế và trách nhiệm ký ban hành của người có thẩm quyền.
-- Khóa API Claude tính phí theo lượng dùng; theo dõi tại **Bảng điều hành**.
+- Khóa API OpenAI và Claude tính phí theo lượng dùng; theo dõi số token tại **Bảng điều hành**.
 - Phông chữ Be Vietnam Pro tải từ Google Fonts khi có mạng. Khi không có mạng, ứng dụng dùng Segoe UI của Windows (hiển thị tiếng Việt đầy đủ).

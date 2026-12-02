@@ -18,9 +18,9 @@ Cần có **Key sử dụng do tác giả phê duyệt** (có thời hạn). M�
 Yêu cầu: Windows 10/11 có Microsoft Edge (có sẵn). Dữ liệu lưu trong thư mục `data/` cạnh ứng dụng; thư mục này không có trong kho mã.
 
 ## AI
-- **Trực tuyến:** khóa API Claude (Cài đặt → AI).
+- **Trực tuyến:** Gemini, Groq, OpenRouter (có model miễn phí trong hạn mức), ChatGPT (OpenAI) hoặc Claude. Đăng nhập tài khoản trên trang của hãng để tạo khóa API; OpenRouter đăng nhập trực tiếp. Hết lượt miễn phí thì tự chuyển nhà cung cấp khác (Cài đặt → AI).
 - **Ngoại tuyến:** [Ollama](https://ollama.com) với mô hình `qwen2.5:3b` (máy 8 GB RAM) hoặc `qwen2.5:7b` (máy từ 16 GB RAM).
-- **Tự động:** có mạng và nội dung không nhạy cảm thì dùng Claude; mất mạng hoặc có thông tin định danh người bệnh thì dùng AI cục bộ.
+- **Tự động:** có mạng và nội dung không nhạy cảm thì dùng AI trực tuyến; mất mạng hoặc có thông tin định danh người bệnh thì dùng AI cục bộ.
 - **Mô phỏng:** chạy thử quy trình khi chưa kết nối AI.
 
 Xem chi tiết trong [HUONG DAN SU DUNG.md](HUONG%20DAN%20SU%20DUNG.md).
@@ -31,7 +31,7 @@ index.html          giao diện
 css/app.css         màu sắc, phông chữ
 js/i18n.js          tiếng Việt / tiếng Anh
 js/core.js          lưu trữ, bảo mật, đọc tài liệu, xuất Word/Excel/PowerPoint/PDF
-js/ai.js            Agent, lời nhắc hệ thống, Claude / Ollama / mô phỏng
+js/ai.js            Agent, lời nhắc hệ thống, Gemini / Groq / OpenRouter / OpenAI / Claude / Ollama / mô phỏng
 js/office.js        văn phòng isometric, nhân vật Chibi, hoạt ảnh
 js/app.js           đăng nhập, dự án, bộ điều phối, bảng điều hành, cài đặt
 khoi-dong.ps1       máy chủ nội bộ localhost:8765 + cửa sổ ứng dụng
